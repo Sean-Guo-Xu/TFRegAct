@@ -40,11 +40,17 @@ find_adjustment_dagitty_extract_bundle <- function(network = NULL, edge_file = N
     if (is.character(network) && length(network) == 1 && grepl("\\.RData$", network, ignore.case = TRUE) && file.exists(network)) {
       return(find_adjustment_dagitty_load_bundle_file(network))
     }
+    # An explicit text network is authoritative. A legacy bundle in the
+    # working directory must not silently replace the requested full graph.
+    if (is.character(network) && length(network) == 1L && file.exists(network)) return(NULL)
+    if (is.list(network) && !is.null(network$files$csv) &&
+        file.exists(network$files$csv[[1L]])) return(NULL)
   }
 
   if (!is.null(edge_file) && nzchar(edge_file) && grepl("\\.RData$", edge_file, ignore.case = TRUE) && file.exists(edge_file)) {
     return(find_adjustment_dagitty_load_bundle_file(edge_file))
   }
+  if (!is.null(edge_file) && length(edge_file) == 1L && file.exists(edge_file)) return(NULL)
 
   default_bundle <- "tf_union_output/TF_Full_Map.RData"
   if (file.exists(default_bundle)) {
@@ -129,10 +135,13 @@ find_adjustment_dagitty_read_edges <- function(path) {
   df$tf <- trimws(as.character(df$tf))
   df$target <- trimws(as.character(df$target))
   df$effect <- trimws(as.character(df$effect))
-  df$confidence_score <- suppressWarnings(as.integer(df$confidence_score))
+  df$confidence_score <- suppressWarnings(as.numeric(df$confidence_score))
   df$supporting_databases <- trimws(as.character(df$supporting_databases))
 
-  if ("supporting_databases" %in% colnames(df)) {
+  # Explicit edge scores belong to the prior source. In particular, an absent
+  # provenance column must not silently replace valid numeric scores with 0.
+  missing_confidence <- !is.finite(df$confidence_score)
+  if (any(missing_confidence)) {
     db_tokens <- strsplit(df$supporting_databases, "\\s*;\\s*")
     grouped_score <- vapply(db_tokens, function(x) {
       vals <- trimws(x)
@@ -146,7 +155,7 @@ find_adjustment_dagitty_read_edges <- function(path) {
         2L * as.integer(has_chip) +
         1L * as.integer(has_low)
     }, integer(1))
-    df$confidence_score <- as.integer(grouped_score)
+    df$confidence_score[missing_confidence] <- as.numeric(grouped_score[missing_confidence])
   }
 
   df <- df[!is.na(df$tf) & !is.na(df$target) & df$tf != "" & df$target != "", , drop = FALSE]
@@ -234,7 +243,9 @@ find_adjustment_dagitty_direct_distance_map <- function(graph, target_node) {
   dist_vals
 }
 
-find_adjustment_dagitty_build_local_dag <- function(edges, tf_query, gene_query, graph = NULL, reverse_graph = NULL) {
+find_adjustment_dagitty_build_local_dag <- function(edges, tf_query, gene_query, graph = NULL, reverse_graph = NULL,
+                                                    cycle_policy = c("project", "error")) {
+  cycle_policy <- match.arg(cycle_policy)
   g <- if (is.null(graph)) {
     igraph::graph_from_data_frame(edges[, c("tf", "target"), drop = FALSE], directed = TRUE)
   } else {
@@ -285,12 +296,31 @@ find_adjustment_dagitty_build_local_dag <- function(edges, tf_query, gene_query,
   order_map <- setNames(rank(node_meta$order_score, ties.method = "first"), node_meta$node)
   sub_edges$from_rank <- order_map[sub_edges$tf]
   sub_edges$to_rank <- order_map[sub_edges$target]
-  dag_edges <- sub_edges[sub_edges$from_rank < sub_edges$to_rank, , drop = FALSE]
+  ancestral_is_dag <- igraph::is_dag(sub_g)
+  if (!ancestral_is_dag && cycle_policy == "error") {
+    stop("The complete prior's ancestor graph contains directed cycles and cycle_policy='error' rejects this axis. Use cycle_policy='project' to search a working DAG with all removed edges recorded.", call. = FALSE)
+  }
+  # An already acyclic ancestor graph is exact: rank-based deletion can remove
+  # genuine back-door paths even in a DAG (e.g. X <- A <- Z -> Y).
+  dag_edges <- if (ancestral_is_dag) sub_edges else
+    sub_edges[sub_edges$from_rank < sub_edges$to_rank, , drop = FALSE]
   dag_edges <- dag_edges[!duplicated(dag_edges[, c("tf", "target")]), , drop = FALSE]
+  edge_key <- function(x) paste(x$tf, x$target, sep = "\r")
+  removed_cycle_edges <- sub_edges[!edge_key(sub_edges) %in% edge_key(dag_edges),
+    intersect(c("tf", "target", "effect", "confidence_score", "supporting_databases"), names(sub_edges)), drop = FALSE]
 
   list(
     dag_edges = dag_edges,
-    node_meta = node_meta
+    node_meta = node_meta,
+    removed_cycle_edges = removed_cycle_edges,
+    graph_audit = list(cycle_policy = cycle_policy,
+      ancestral_graph_is_dag = ancestral_is_dag,
+      ancestor_nodes = igraph::vcount(sub_g),
+      ancestor_edges = igraph::ecount(sub_g),
+      search_dag_edges = nrow(dag_edges),
+      removed_edges = igraph::ecount(sub_g) - nrow(dag_edges),
+      projection_applied = !ancestral_is_dag,
+      optimality_scope = if (ancestral_is_dag) "complete_prior_ancestor_dag" else "explicit_projected_dag")
   )
 }
 
@@ -650,7 +680,7 @@ find_adjustment_dagitty_recommended_metrics <- function(
   recommended_set_file = NULL,
   outdir = "adjustment_output",
   beta = 2,
-  overall_confidence_threshold = 3,
+  overall_confidence_threshold = 5,
   build_if_missing = TRUE,
   search_starts = 1L,
   search_cores = 4L,
@@ -796,7 +826,7 @@ find_adjustment_dagitty_run <- function(
   edge_file = "tf_union_output/tf_gene_merged_human_weighted_clean.csv",
   outdir = "adjustment_output",
   beta = 2,
-  overall_confidence_threshold = 3,
+  overall_confidence_threshold = 5,
   search_starts = 1L,
   search_cores = 4L,
   search_seed = 123L,
@@ -807,8 +837,14 @@ find_adjustment_dagitty_run <- function(
   max_adjustment_sets = NULL,
   include_candidate_confounders = TRUE,
   write_full_outputs = FALSE,
-  write_files = TRUE
+  write_files = TRUE,
+  search_context = NULL,
+  focal_edges = NULL,
+  cycle_policy = c("project", "error"),
+  .context_is_validated = FALSE
 ) {
+  cycle_policy_missing <- missing(cycle_policy)
+  cycle_policy <- match.arg(cycle_policy)
   find_adjustment_dagitty_install_if_missing("igraph")
   tf_query <- trimws(as.character(tf))
   gene_query <- trimws(as.character(gene))
@@ -832,21 +868,27 @@ find_adjustment_dagitty_run <- function(
     )
   }
 
-  bundle <- find_adjustment_dagitty_extract_bundle(network = network, edge_file = edge_file)
-  edge_file <- if (is.null(bundle)) {
-    find_adjustment_dagitty_extract_edge_file(network = network, edge_file = edge_file)
-  } else if (!is.null(bundle$metadata$source_csv) && nzchar(bundle$metadata$source_csv)) {
-    bundle$metadata$source_csv
+  if (is.null(search_context)) {
+    search_context <- prepare_TF_adjustment_search_context(network = network,
+      edge_file = edge_file, confounder_confidence_threshold = overall_confidence_threshold,
+      cycle_policy = cycle_policy)
   } else {
-    ""
+    tf_adjustment_search_validate_context(search_context, overall_confidence_threshold,
+                                          check_contents = !isTRUE(.context_is_validated))
+    if (!cycle_policy_missing && cycle_policy != search_context$cycle_policy) {
+      stop("The explicit cycle policy disagrees with the search context.", call. = FALSE)
+    }
+    cycle_policy <- search_context$cycle_policy
   }
+  edge_file <- search_context$network_source
   outdir <- normalizePath(outdir, winslash = "/", mustWork = FALSE)
   if (!dir.exists(outdir)) {
     dir.create(outdir, recursive = TRUE, showWarnings = FALSE)
   }
 
-  source_edges <- if (!is.null(bundle)) bundle$edges else find_adjustment_dagitty_read_edges(edge_file)
-  all_nodes <- sort(unique(c(source_edges$tf, source_edges$target)))
+  source_edges <- search_context$source_edges
+  focal_edges <- tf_adjustment_search_focal_edges(focal_edges, search_context, tf_query, gene_query)
+  all_nodes <- sort(unique(c(source_edges$tf, source_edges$target, focal_edges$tf, focal_edges$target)))
 
   if (!tf_query %in% all_nodes) {
     stop(sprintf("TF '%s' not found in edge file.", tf_query))
@@ -854,12 +896,7 @@ find_adjustment_dagitty_run <- function(
   if (!gene_query %in% all_nodes) {
     stop(sprintf("Gene '%s' not found in edge file.", gene_query))
   }
-  edges <- find_adjustment_dagitty_filter_prior_edges(
-    edges = source_edges,
-    confidence_threshold = overall_confidence_threshold,
-    exposure = tf_query,
-    outcome = gene_query
-  )
+  edges <- tf_adjustment_search_axis_edges(search_context, tf_query, gene_query, focal_edges)
   edges_before_threshold <- attr(edges, "edges_before_threshold")
   edges_after_threshold <- attr(edges, "edges_after_threshold")
   trusted_nodes <- unique(c(edges$tf, edges$target))
@@ -878,7 +915,8 @@ find_adjustment_dagitty_run <- function(
     tf_query,
     gene_query,
     graph = NULL,
-    reverse_graph = NULL
+    reverse_graph = NULL,
+    cycle_policy = cycle_policy
   )
   dag_edges <- local_res$dag_edges
   node_meta <- local_res$node_meta
@@ -1075,6 +1113,22 @@ find_adjustment_dagitty_run <- function(
     writeLines(summary_lines, con = file_map$summary)
   }
 
+  search_audit <- c(list(
+    search_version = search_context$version,
+    network_fingerprint = search_context$source_fingerprint,
+    search_fingerprint = search_context$fingerprint,
+    network_source = search_context$network_source,
+    full_graph_edges = search_context$full_graph_edges,
+    full_graph_tfs = search_context$full_graph_tfs,
+    full_graph_nodes = search_context$full_graph_nodes,
+    filtered_background_edges = search_context$filtered_background_edges,
+    filtered_background_tfs = search_context$filtered_background_tfs,
+    axis_edges = nrow(edges),
+    focal_edge_retained = TRUE,
+    focal_confidence = focal_edges$confidence_score[[1L]],
+    focal_edge_added_below_background_threshold =
+      attr(edges, "focal_edge_added_below_background_threshold"),
+    selected_confounders = nrow(recommended_res$recommended_table)), local_res$graph_audit)
   result <- list(
     tf = tf_query,
     gene = gene_query,
@@ -1085,6 +1139,8 @@ find_adjustment_dagitty_run <- function(
       before = edges_before_threshold,
       after = edges_after_threshold
     ),
+    search_audit = search_audit,
+    removed_cycle_edges = local_res$removed_cycle_edges,
     dag_edges = dag_edges_out,
     dag_nodes = node_meta_out,
     candidate_confounders = candidate_df,
@@ -1110,14 +1166,17 @@ find_adjustment_dagitty <- function(
   edge_file = "tf_union_output/tf_gene_merged_human_weighted_clean.csv",
   outdir = "adjustment_output",
   beta = 2,
-  overall_confidence_threshold = 3,
+  overall_confidence_threshold = 5,
   search_starts = 1L,
   search_cores = 4L,
   search_seed = 123L,
   max_adjustment_sets = NULL,
   include_candidate_confounders = TRUE,
   write_full_outputs = FALSE,
-  write_files = TRUE
+  write_files = TRUE,
+  search_context = NULL,
+  focal_edges = NULL,
+  cycle_policy = c("project", "error")
 ) {
   find_adjustment_dagitty_run(
     tf = tf,
@@ -1133,7 +1192,11 @@ find_adjustment_dagitty <- function(
     max_adjustment_sets = max_adjustment_sets,
     include_candidate_confounders = include_candidate_confounders,
     write_full_outputs = write_full_outputs,
-    write_files = write_files
+    write_files = write_files,
+    search_context = search_context,
+    focal_edges = focal_edges,
+    cycle_policy = if (missing(cycle_policy) && !is.null(search_context))
+      search_context$cycle_policy else match.arg(cycle_policy)
   )
 }
 
@@ -1156,7 +1219,7 @@ find_adjustment_dagitty_main <- function() {
     edge_file = find_adjustment_dagitty_get_arg(args, "--edge_file", "tf_union_output/tf_gene_merged_human_weighted_clean.csv"),
     outdir = find_adjustment_dagitty_get_arg(args, "--outdir", "adjustment_output"),
     beta = as.numeric(find_adjustment_dagitty_get_arg(args, "--beta", "2")),
-    overall_confidence_threshold = as.numeric(find_adjustment_dagitty_get_arg(args, "--overall_confidence_threshold", "3")),
+    overall_confidence_threshold = as.numeric(find_adjustment_dagitty_get_arg(args, "--overall_confidence_threshold", "5")),
     search_starts = as.integer(find_adjustment_dagitty_get_arg(args, "--search_starts", "1")),
     search_cores = as.integer(find_adjustment_dagitty_get_arg(args, "--search_cores", "4")),
     search_seed = as.integer(find_adjustment_dagitty_get_arg(args, "--search_seed", "123")),

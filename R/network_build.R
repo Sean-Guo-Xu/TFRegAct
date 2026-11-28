@@ -276,8 +276,25 @@ find_7zip_executable <- function() {
   }
   candidates <- unique(candidates[nzchar(candidates) & file.exists(candidates)])
   if (!length(candidates)) {
+    # Windows includes a libarchive-based tar that reads 7z archives. Prefer
+    # 7-Zip when installed, and never mistake a GNU tar for this fallback.
+    if (.Platform$OS.type == "windows") {
+      windows_tar <- file.path(Sys.getenv("SystemRoot", unset = "C:/Windows"),
+                               "System32", "tar.exe")
+      if (file.exists(windows_tar)) {
+        version <- tryCatch(system2(windows_tar, "--version", stdout = TRUE,
+                                    stderr = TRUE), error = function(e) character())
+        status <- attr(version, "status")
+        if ((is.null(status) || status == 0L) &&
+            any(grepl("bsdtar|libarchive", version, ignore.case = TRUE))) {
+          executable <- normalizePath(windows_tar, winslash = "/", mustWork = TRUE)
+          attr(executable, "archive_tool") <- "tar"
+          return(executable)
+        }
+      }
+    }
     stop(
-      "RegNetwork 2025 is distributed as a .7z archive. Install 7-Zip (7z or 7zz) before downloading it."
+      "RegNetwork 2025 requires 7-Zip (7z or 7zz) or Windows libarchive tar to extract its .7z archive."
     )
   }
   normalizePath(candidates[[1]], winslash = "/", mustWork = TRUE)
@@ -285,28 +302,49 @@ find_7zip_executable <- function() {
 
 extract_7z_file_with_cache <- function(archive, expected_name, extract_dir,
                                        use_cache = TRUE) {
+  if (!is.character(expected_name) || length(expected_name) != 1L ||
+      is.na(expected_name) || !nzchar(expected_name) ||
+      !grepl("^[A-Za-z0-9_][A-Za-z0-9_.-]*$", expected_name) ||
+      expected_name %in% c(".", "..")) {
+    stop("The expected archive member must be one plain file name.")
+  }
   extracted_file <- file.path(extract_dir, expected_name)
   if (use_cache && file.exists(extracted_file) && file.info(extracted_file)$size > 0) {
     return(normalizePath(extracted_file, winslash = "/", mustWork = TRUE))
   }
 
   dir.create(dirname(extract_dir), recursive = TRUE, showWarnings = FALSE)
-  stage_dir <- tempfile("regnetwork_7z_extract_", tmpdir = dirname(extract_dir))
+  stage_parent <- normalizePath(dirname(extract_dir), winslash = "/", mustWork = TRUE)
+  stage_dir <- tempfile("regnetwork_7z_extract_", tmpdir = stage_parent)
   dir.create(stage_dir, recursive = TRUE, showWarnings = FALSE)
+  stage_dir <- normalizePath(stage_dir, winslash = "/", mustWork = TRUE)
+  if (!identical(dirname(stage_dir), stage_parent) ||
+      !startsWith(basename(stage_dir), "regnetwork_7z_extract_")) {
+    stop("The RegNetwork extraction directory is outside the intended staging directory.")
+  }
   on.exit(unlink(stage_dir, recursive = TRUE, force = TRUE), add = TRUE)
 
   seven_zip <- find_7zip_executable()
   archive <- normalizePath(archive, winslash = "/", mustWork = TRUE)
-  stage_dir <- normalizePath(stage_dir, winslash = "/", mustWork = TRUE)
+  archive_args <- if (identical(attr(seven_zip, "archive_tool"), "tar")) {
+    # Inspect before extracting and reject path traversal even though only the
+    # explicitly named flat member is requested from the archive.
+    members <- system2(seven_zip, c("-tf", shQuote(archive)),
+                       stdout = TRUE, stderr = TRUE)
+    member_status <- attr(members, "status")
+    normalized_members <- gsub("\\\\", "/", members)
+    if ((!is.null(member_status) && member_status != 0L) ||
+        any(grepl("^/|^[A-Za-z]:|(^|/)\\.\\.(/|$)", normalized_members)) ||
+        !expected_name %in% sub("^\\./", "", normalized_members)) {
+      stop("Could not safely inspect the expected RegNetwork 2025 archive member.")
+    }
+    c("-xf", shQuote(archive), "-C", shQuote(stage_dir), "--", shQuote(expected_name))
+  } else {
+    c("x", "-y", shQuote(archive), paste0("-o", shQuote(stage_dir)), shQuote(expected_name))
+  }
   output <- system2(
     seven_zip,
-    args = c(
-      "x",
-      "-y",
-      shQuote(archive),
-      paste0("-o", shQuote(stage_dir)),
-      shQuote(expected_name)
-    ),
+    args = archive_args,
     stdout = TRUE,
     stderr = TRUE
   )
@@ -318,6 +356,10 @@ extract_7z_file_with_cache <- function(archive, expected_name, extract_dir,
   staged_file <- file.path(stage_dir, expected_name)
   if (!file.exists(staged_file) || file.info(staged_file)$size <= 0) {
     stop(sprintf("RegNetwork 2025 archive does not contain `%s`.", expected_name))
+  }
+  link_target <- Sys.readlink(staged_file)
+  if (length(link_target) && !is.na(link_target) && nzchar(link_target)) {
+    stop("The expected RegNetwork archive member must be a regular file, not a symbolic link.")
   }
 
   dir.create(extract_dir, recursive = TRUE, showWarnings = FALSE)
@@ -726,13 +768,17 @@ download_gene_info_with_cache <- function(species, cache_dir, use_cache = TRUE) 
 
 load_gene_symbol_maps <- function(species, cache_dir, use_cache = TRUE) {
   gene_info_path <- download_gene_info_with_cache(species, cache_dir, use_cache = use_cache)
-  gi <- data.table::fread(
-    cmd = sprintf("gzip -dc %s", shQuote(gene_info_path)),
+  gene_info_connection <- gzfile(gene_info_path, open = "rt")
+  on.exit(close(gene_info_connection), add = TRUE)
+  gi <- data.table::as.data.table(utils::read.delim(
+    gene_info_connection,
     sep = "\t",
     header = TRUE,
     quote = "",
-    showProgress = FALSE
-  )
+    comment.char = "",
+    check.names = FALSE,
+    stringsAsFactors = FALSE
+  ))
 
   gi <- gi[type_of_gene == "protein-coding" & Symbol != "-" & Symbol != ""]
   id_map <- gi[, .(gene_id = as.character(GeneID), symbol = as.character(Symbol))]
@@ -959,8 +1005,8 @@ build_tf_network_default_prefix <- function(species, databases) {
 build_tf_network <- function(
   databases = c("TRRUST", "RegNetwork", "ChEA", "ENCODE", "JASPAR"),
   species = "human",
-  source_outdir = "tf_source_output",
-  outdir = "tf_union_output",
+  source_outdir = file.path(.tfregact_network_cache_dir(), "sources"),
+  outdir = .tfregact_network_cache_dir(),
   output_prefix = NULL,
   use_cache = TRUE,
   write_files = TRUE,
@@ -1108,8 +1154,10 @@ build_tf_network_parse_args <- function(args) {
   list(
     databases = dbs,
     species = get_arg("--species", "human"),
-    source_outdir = get_arg("--source_outdir", "tf_source_output"),
-    outdir = get_arg("--outdir", "tf_union_output"),
+    source_outdir = get_arg("--source_outdir", file.path(normalizePath(
+      tools::R_user_dir("TFRegAct", "cache"), winslash = "/", mustWork = FALSE), "sources")),
+    outdir = get_arg("--outdir", normalizePath(
+      tools::R_user_dir("TFRegAct", "cache"), winslash = "/", mustWork = FALSE)),
     output_prefix = get_arg("--output_prefix", ""),
     use_cache = tolower(get_arg("--use_cache", "true")) != "false",
     write_files = tolower(get_arg("--write_files", "true")) != "false",

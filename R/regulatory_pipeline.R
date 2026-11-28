@@ -50,6 +50,12 @@
 #' non-target TFs, then fits Stage 2 exclusively by MCMC. `output`
 #' follows TF_activity_computation(): FALSE returns results only in memory, TRUE
 #' creates `<TF>_<GENE>_regulatory_output`, and a character value is a custom path.
+#' `network_edge_file` supplies the complete prior, independently of any scoring
+#' panel. Cyclic ancestor graphs are projected to a working DAG by default;
+#' projected-edge details remain in the result. Explicit
+#' `adjustment_cycle_policy = "error"` rejects cyclic axes. Acyclic ancestor
+#' graphs retain all induced edges, and projected-graph adjustment guarantees
+#' apply only to the working DAG.
 TF_regulatory_direction_computation <- function(
   target_tf = NULL,
   target_gene = NULL,
@@ -69,7 +75,7 @@ TF_regulatory_direction_computation <- function(
   Y_exp = NULL,
   libsize = NULL,
   network_edge_file = .tfregact_default_network_file(),
-  confounder_confidence_threshold = 3,
+  confounder_confidence_threshold = 5,
   adjustment_search_starts = 1L,
   adjustment_search_cores = 4L,
   max_adjustment_sets = NULL,
@@ -109,7 +115,9 @@ TF_regulatory_direction_computation <- function(
   data_type = c("single_cell", "bulk"),
   sample_column = NULL,
   sample_intercept_sd_scale = 1,
-  sample_slope_sd_scale = 1
+  sample_slope_sd_scale = 1,
+  adjustment_search_context = NULL,
+  adjustment_cycle_policy = c("project", "error")
 ) {
   data_type_supplied <- !missing(data_type)
   sample_column_supplied <- !missing(sample_column)
@@ -117,6 +125,7 @@ TF_regulatory_direction_computation <- function(
   stage2_model <- match.arg(stage2_model)
   stage1_inference <- match.arg(stage1_inference)
   stage1_variational_algorithm <- match.arg(stage1_variational_algorithm)
+  adjustment_cycle_policy <- match.arg(adjustment_cycle_policy)
   tf_stage2_warn_legacy_prior_arguments(direction_effect, beta_sd_floor, stage1_sd_multiplier)
   direction_effect <- beta_sd_floor <- stage1_sd_multiplier <- NULL
   if (!is.null(max_adjustment_sets)) {
@@ -186,6 +195,8 @@ TF_regulatory_direction_computation <- function(
     search_starts = adjustment_search_starts,
     search_cores = adjustment_search_cores,
     search_seed = seed,
+    search_context = adjustment_search_context,
+    cycle_policy = adjustment_cycle_policy,
     write_full_outputs = persist_output,
     write_files = persist_output
   )

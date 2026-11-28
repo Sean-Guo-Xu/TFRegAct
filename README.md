@@ -185,7 +185,7 @@ optimization, including beta = 0.
 For activity inference, omit `target_gene`. The function identifies direct
 targets, finds target-specific adjustment sets, performs screening and MCMC
 refinement, then returns a Seurat object containing `<TF>_activity_A`.
-By default, the minimum confidence is 4 for direct target edges and 1 for edges
+By default, the minimum confidence is 1 for direct target edges and 5 for edges
 in the activity adjustment network. Both workflows use an exact
 minimum-vertex-cut solver on the moralized ancestor subgraph of the back-door
 graph. The selected set has the
@@ -196,10 +196,45 @@ returned; path confidence is reported but is not optimized among equal-size
 solutions. All selected adjustment variables are retained in regression metrics,
 including necessary variables without a directed path to the target gene;
 their target-gene direction is unknown and confidence falls back to a directed
-path towards the target TF. The original confidence filtering and DAG projection are
-unchanged. Legacy restart/search-limit arguments do not affect the exact solver;
+path towards the target TF. The scoring panel restricts the queried axes, not
+the source TFs or intermediate nodes available to adjustment search. The complete
+supplied prior is filtered once by `confounder_confidence_threshold`. Each query
+adds only its own accepted focal edge, selected by the independent target threshold.
+Acyclic ancestor graphs retain all induced edges. Cyclic ancestor graphs use
+`adjustment_cycle_policy = "project"` by default: the DAG projection records all
+removed edges, and its separation certificate applies only to that working DAG.
+Explicit `adjustment_cycle_policy = "error"` reports cyclic axes as unsupported.
+Graph helpers use the corresponding `cycle_policy` argument with the same default.
+Legacy restart/search-limit arguments do not affect the exact solver;
 activity queries still parallelize across target genes using `cores`.
-Old recursive-search caches are invalidated automatically.
+Search caches include the complete graph content, thresholds, focal edges and
+search version. Old caches without this signature are not reused. A required
+adjustment predictor that is missing or has no estimable variation makes that
+axis unavailable rather than silently producing an unadjusted model.
+
+To reuse one complete search graph across several activity calculations:
+
+```r
+prior <- build_tf_network()
+full_prior <- prior$files$dagitty_rdata
+search <- prepare_TF_adjustment_search_context(
+  edge_file = full_prior,
+  confounder_confidence_threshold = 5
+)
+fit <- TF_activity_computation(
+  seurat_obj = cells, target_tf = "FOXM1", condition_column = NULL,
+  network_edge_file = full_prior,
+  target_confidence_threshold = 1, confounder_confidence_threshold = 5,
+  adjustment_search_context = search
+)
+```
+
+`target_genes` can restrict which target axes are scored. A separate
+`target_network_edge_file` can hold matched scoring regulons for a benchmark;
+`network_edge_file` must still contain the complete adjustment prior. Preserve
+the source confidence scale: ungraded unit-weight networks do not support a
+meaningful threshold-4 versus threshold-5 comparison.
+
 The activity prescreen and regulatory Stage 1 share the same directional
 Laplace Stan model and the same fitting function. Condition and batch terms are
 optional and are encoded in one nuisance design matrix. Activity uses mean-field
@@ -379,7 +414,7 @@ when diagnostics indicate a problem.
 | Argument | Default | Description |
 |---|---:|---|
 | `network_edge_file` | package cache | FullMap regulatory-network file; normally left unchanged. |
-| `confounder_confidence_threshold` | `3` | Minimum network confidence for candidate confounder edges. |
+| `confounder_confidence_threshold` | `5` | Minimum network confidence for candidate confounder edges. |
 | `adjustment_search_starts` | `1` | Compatibility argument; ignored. Exact minimum-cut search runs once per query, without random restarts. |
 | `adjustment_search_cores` | `4` | Compatibility argument for single-query search; the minimum-cut solver uses one core. |
 | `max_adjustment_sets` | `NULL` | Deprecated compatibility argument; ignored by minimum-cut search. |
@@ -456,9 +491,9 @@ when diagnostics indicate a problem.
 | `cores` | `4` | Gene workers, each processing one gene at a time; Stage 2 runs up to `mcmc_parallel_chains` chains per worker. Also used for Stage 3 nuisance-component parallelism. |
 | `seed` | `123` | Main pipeline random seed. |
 | `network_edge_file` | package cache | FullMap regulatory-network file; normally left unchanged. |
-| `target_confidence_threshold` | `4` | Minimum confidence for direct target-TF-to-gene edges entering activity inference. |
+| `target_confidence_threshold` | `1` | Minimum confidence for direct target-TF-to-gene edges entering activity inference. |
 | `target_confidence_override` | `NULL` | Optional named values or data frame replacing selected target-edge confidence values. |
-| `confounder_confidence_threshold` | `1` | Minimum network confidence for candidate confounder edges. |
+| `confounder_confidence_threshold` | `5` | Minimum network confidence for candidate confounder edges. |
 | `adjustment_search_starts` | `1` | Compatibility argument; ignored. Exact minimum-cut search runs once per target gene. Activity `cores` still parallelizes different target genes. |
 | `max_adjustment_sets` | `NULL` | Deprecated compatibility argument; ignored by minimum-cut search. |
 | `dagitty_beta` | `2` | Relative weight given to confidence on paths towards each target gene. |

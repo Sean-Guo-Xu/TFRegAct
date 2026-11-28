@@ -59,8 +59,20 @@
 #' @param cores Number of gene-model workers. Each worker processes one gene at
 #'   a time. Each MCMC stage can launch up to `cores * mcmc_parallel_chains`
 #'   chains. Stage 3 can fit up to `cores` selected posterior draws at a time.
+#' @param target_confidence_threshold Minimum confidence for focal TF-to-target
+#'   edges. Default 1; independent of the adjustment-network threshold.
 #' @param confounder_confidence_threshold Minimum prior-edge confidence for the
-#'   adjustment network. Default 1.
+#'   adjustment network. Default 5.
+#' @param target_network_edge_file Optional separate prior used to select focal
+#'   TF-to-target edges. Defaults to `network_edge_file`. A scoring panel must
+#'   never be used to truncate the full adjustment-search network.
+#' @param target_genes Optional target-gene whitelist. It restricts the axes
+#'   scored for the focal TF, without restricting the adjustment graph.
+#' @param adjustment_search_context Optional context prepared once from the
+#'   complete prior with `prepare_TF_adjustment_search_context()`.
+#' @param adjustment_cycle_policy How to handle cycles in an axis's ancestor
+#'   graph. The default `"project"` applies the legacy DAG projection and records
+#'   its removed edges. Explicit `"error"` reports a cyclic axis as unsupported.
 #' @param prescreen_inference Stage 1 inference. `"variational"` (default)
 #'   uses mean-field ADVI. `"mcmc"` uses the same chain count and concurrency
 #'   as Stage 2, with separate per-chain iteration budgets.
@@ -105,9 +117,9 @@ TF_activity_computation <- function(
   cores = 4L,
   seed = 123L,
   network_edge_file = .tfregact_default_network_file(),
-  target_confidence_threshold = 4,
+  target_confidence_threshold = 1,
   target_confidence_override = NULL,
-  confounder_confidence_threshold = 1,
+  confounder_confidence_threshold = 5,
   adjustment_search_starts = 1L,
   max_adjustment_sets = NULL,
   dagitty_beta = 2,
@@ -147,10 +159,15 @@ TF_activity_computation <- function(
   mcmc_fallback_target_interval = if (mcmc_target_interval > 0.80) 0.80 else NULL,
   prescreen_inference = c("variational", "mcmc"),
   prescreen_mcmc_iter_warmup = 200L,
-  prescreen_mcmc_iter_sampling = 200L
+  prescreen_mcmc_iter_sampling = 200L,
+  target_network_edge_file = NULL,
+  target_genes = NULL,
+  adjustment_search_context = NULL,
+  adjustment_cycle_policy = c("project", "error")
 ) {
   em_algorithm <- match.arg(em_algorithm)
   prescreen_inference <- match.arg(prescreen_inference)
+  adjustment_cycle_policy <- match.arg(adjustment_cycle_policy)
   counts <- list(mcmc_iter_warmup = mcmc_iter_warmup, mcmc_iter_sampling = mcmc_iter_sampling,
                  prescreen_mcmc_iter_warmup = prescreen_mcmc_iter_warmup,
                  prescreen_mcmc_iter_sampling = prescreen_mcmc_iter_sampling,
@@ -229,13 +246,56 @@ TF_activity_computation <- function(
   if (!ncol(pbmc)) .tf_activity_computation_stop("No cells remain after subsetting.")
 
   graph_search_started <- Sys.time()
-  direct_target_edges <- query_TF_direct_target_genes(target_tf = target_tf, edge_file = network_edge_file, confidence_threshold = target_confidence_threshold, target_confidence_override = target_confidence_override, return_all = FALSE)
+  if (is.null(target_network_edge_file)) target_network_edge_file <- network_edge_file
+  direct_target_edges <- query_TF_direct_target_genes(target_tf = target_tf, edge_file = target_network_edge_file, confidence_threshold = target_confidence_threshold, target_confidence_override = target_confidence_override, return_all = FALSE)
+  if (!is.null(target_genes)) {
+    if (!is.character(target_genes) || !length(target_genes) ||
+        anyNA(target_genes) || any(!nzchar(trimws(target_genes)))) {
+      .tf_activity_computation_stop("`target_genes` must be NULL or non-empty gene names.")
+    }
+    requested_targets <- unique(toupper(trimws(target_genes)))
+    query_summary <- attr(direct_target_edges, "query_summary")
+    direct_target_edges <- direct_target_edges[
+      toupper(direct_target_edges$target_gene) %in% requested_targets, , drop = FALSE]
+    query_summary$genes_returned <- nrow(direct_target_edges)
+    query_summary$target_whitelist_used <- TRUE
+    attr(direct_target_edges, "query_summary") <- query_summary
+  }
   if (!nrow(direct_target_edges)) .tf_activity_computation_stop("No direct target genes passed target confidence threshold %s.", target_confidence_threshold)
-  adjustment_results <- query_TF_target_adjustment_sets(target_tf = target_tf, target_genes = direct_target_edges$target_gene, edge_file = network_edge_file, outdir = work_dir, beta = dagitty_beta, confounder_confidence_threshold = confounder_confidence_threshold, search_starts = adjustment_search_starts, search_seed = seed, cores = cores, checkpoint_count = 2L, output_file = if (persist_output) file.path(work_dir, paste0(target_tf, "_adjustment_sets.rds")) else NULL, resume = resume)
+  if (is.null(adjustment_search_context)) {
+    adjustment_search_context <- prepare_TF_adjustment_search_context(
+      edge_file = network_edge_file,
+      confounder_confidence_threshold = confounder_confidence_threshold,
+      cycle_policy = adjustment_cycle_policy)
+  }
+  focal_edges <- data.frame(
+    tf = direct_target_edges$target_tf, target = direct_target_edges$target_gene,
+    effect = direct_target_edges$effect,
+    confidence_score = direct_target_edges$final_confidence,
+    supporting_databases = direct_target_edges$supporting_databases,
+    stringsAsFactors = FALSE)
+  adjustment_results <- query_TF_target_adjustment_sets(
+    target_tf = target_tf, target_genes = direct_target_edges$target_gene,
+    edge_file = network_edge_file, outdir = work_dir, beta = dagitty_beta,
+    confounder_confidence_threshold = confounder_confidence_threshold,
+    search_starts = adjustment_search_starts, search_seed = seed, cores = cores,
+    checkpoint_count = 2L,
+    output_file = if (persist_output) file.path(work_dir, paste0(target_tf, "_adjustment_sets.rds")) else NULL,
+    resume = resume, search_context = adjustment_search_context,
+    focal_edges = focal_edges, cycle_policy = adjustment_cycle_policy)
   graph_search_elapsed_seconds <- as.numeric(difftime(Sys.time(), graph_search_started, units = "secs"))
 
   input_build_started <- Sys.time()
   screening_input <- build_TF_stage1_screening_input(seurat_obj = pbmc, direct_target_edges = direct_target_edges, adjustment_results = adjustment_results, batch_column = batch_column, condition_column = condition_column, control_level = control_level, disease_level = disease_level, assay = assay, layer = layer, confidence_col = "overall_avg_confidence", direction_col = "effect_on_gene_A", beta_prior_scale = beta_prior_scale, eta = eta, r_dir = r_dir, batch_prior_scale = batch_prior_scale, target_interaction_sd = target_interaction_sd, predictor_sd_min = predictor_sd_min, standardize_predictors = standardize_predictors, output_file = if (persist_output) file.path(work_dir, paste0(target_tf, "_stage1_screening_input.rds")) else NULL, summary_file = if (persist_output) file.path(work_dir, paste0(target_tf, "_stage1_screening_input_summary.csv")) else NULL)
+  ready_axes <- vapply(screening_input, function(entry) identical(entry$status, "ready"), logical(1))
+  if (!any(ready_axes)) {
+    reasons <- unique(vapply(screening_input, function(entry) {
+      if (is.null(entry$error)) "Unknown adjustment-input failure" else as.character(entry$error)
+    }, character(1)))
+    .tf_activity_computation_stop(
+      "No target-gene models passed full-prior adjustment input validation. %s",
+      paste(utils::head(reasons, 3L), collapse = "; "))
+  }
   input_build_elapsed_seconds <- as.numeric(difftime(Sys.time(), input_build_started, units = "secs"))
 
   pipeline_started <- Sys.time()
@@ -283,7 +343,9 @@ TF_activity_computation <- function(
   } else {
     pipeline_result$paths <- NULL
   }
-  result <- list(target_tf = target_tf, output_dir = if (persist_output) normalizePath(work_dir, winslash = "/", mustWork = TRUE) else NULL, direct_target_edges = direct_target_edges, adjustment_results = adjustment_results, screening_input = screening_input, pipeline_result = pipeline_result, seurat_object = pbmc, timing = overall_timing)
+  result <- list(target_tf = target_tf, output_dir = if (persist_output) normalizePath(work_dir, winslash = "/", mustWork = TRUE) else NULL, direct_target_edges = direct_target_edges, adjustment_results = adjustment_results, screening_input = screening_input, pipeline_result = pipeline_result, seurat_object = pbmc, timing = overall_timing,
+    search_network_file = network_edge_file, target_network_file = target_network_edge_file,
+    adjustment_cycle_policy = adjustment_cycle_policy)
   class(result) <- c("TFActivityComputation", "list")
   invisible(result)
 }

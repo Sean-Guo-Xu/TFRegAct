@@ -151,20 +151,30 @@ prepare_TF_stage1_screening_stan_data <- function(
 }
 
 tf_stage1_input_query_one_adjustment <- function(target_gene, target_tf, config,
-                                                network_bundle = NULL) {
+                                                network_bundle = NULL,
+                                                search_context = NULL) {
   tryCatch({
-    if (is.null(network_bundle)) {
-      network_bundle <- get0(".tf_stage1_input_worker_network_bundle",
-                             envir = .GlobalEnv, inherits = FALSE)
+    if (is.null(search_context)) {
+      search_context <- get0(".tf_stage1_input_worker_search_context",
+                            envir = .GlobalEnv, inherits = FALSE)
     }
-    if (is.null(network_bundle)) {
-      network_bundle <- find_adjustment_dagitty_extract_bundle(edge_file = config$edge_file)
+    if (is.null(search_context)) {
+      search_context <- prepare_TF_adjustment_search_context(
+        network = if (is.null(network_bundle)) NULL else list(dagitty_bundle = network_bundle),
+        edge_file = config$edge_file,
+        confounder_confidence_threshold = config$confounder_confidence_threshold,
+        cycle_policy = if (is.null(config$cycle_policy)) "project" else config$cycle_policy)
     }
-    result <- find_adjustment_dagitty(
+    result <- find_adjustment_dagitty_run(
       tf = target_tf,
       gene = target_gene,
-      network = list(dagitty_bundle = network_bundle),
       edge_file = config$edge_file,
+      search_context = search_context,
+      focal_edges = if (is.null(config$focal_edges)) NULL else
+        config$focal_edges[config$focal_edges$tf == target_tf &
+          config$focal_edges$target == target_gene, , drop = FALSE],
+      cycle_policy = search_context$cycle_policy,
+      .context_is_validated = TRUE,
       outdir = config$outdir,
       beta = config$beta,
       overall_confidence_threshold = config$confounder_confidence_threshold,
@@ -184,6 +194,8 @@ tf_stage1_input_query_one_adjustment <- function(target_gene, target_tf, config,
       selected_adjustment_set_size = nrow(result$recommended_adjustment_set),
       adjustment_algorithm = result$adjustment_search$algorithm,
       minimum_cardinality = result$adjustment_search$minimum_cardinality,
+      search_audit = result$search_audit,
+      removed_cycle_edges = result$removed_cycle_edges,
       error = NA_character_
     )
   }, error = function(e) {
@@ -194,26 +206,39 @@ tf_stage1_input_query_one_adjustment <- function(target_gene, target_tf, config,
       recommended_adjustment_set = NULL,
       adjustment_sets_evaluated = NA_integer_,
       selected_adjustment_set_size = NA_integer_,
+      search_audit = NULL,
+      removed_cycle_edges = NULL,
       error = conditionMessage(e)
     )
   })
 }
 
 #' Find an exact minimum-cardinality back-door adjustment set per target gene.
+#'
+#' Cyclic ancestor graphs are projected to a working DAG by default, with removed
+#' edges retained in the result. Explicit `cycle_policy = "error"` rejects them.
+#' Acyclic ancestor graphs retain all induced edges; the adjustment guarantee
+#' for a projected graph applies only to that working DAG.
 query_TF_target_adjustment_sets <- function(
   target_tf,
   target_genes,
-  edge_file = "tf_union_output/TF_Full_Map.RData",
+  edge_file = .tfregact_default_network_file(),
   outdir = "adjustment_output",
   beta = 2,
-  confounder_confidence_threshold = 1,
+  confounder_confidence_threshold = 5,
   search_starts = 1L,
   search_seed = 123L,
   cores = 4L,
   checkpoint_count = 2L,
   output_file = NULL,
-  resume = TRUE
+  resume = TRUE,
+  network = NULL,
+  search_context = NULL,
+  focal_edges = NULL,
+  cycle_policy = c("project", "error")
 ) {
+  cycle_policy_missing <- missing(cycle_policy)
+  cycle_policy <- match.arg(cycle_policy)
   target_genes <- unique(trimws(as.character(target_genes)))
   target_genes <- target_genes[nzchar(target_genes)]
   if (!length(target_genes)) {
@@ -227,13 +252,33 @@ query_TF_target_adjustment_sets <- function(
       is.na(checkpoint_count) || checkpoint_count < 0L) {
     tf_stage1_input_stop("`cores` and `search_starts` must be positive; `checkpoint_count` must be nonnegative.")
   }
+  if (is.null(search_context)) {
+    search_context <- prepare_TF_adjustment_search_context(network = network,
+      edge_file = edge_file, confounder_confidence_threshold = confounder_confidence_threshold,
+      cycle_policy = cycle_policy)
+  } else {
+    tf_adjustment_search_validate_context(search_context, confounder_confidence_threshold)
+    if (!cycle_policy_missing && cycle_policy != search_context$cycle_policy) {
+      stop("The explicit cycle policy disagrees with the search context.", call. = FALSE)
+    }
+    cycle_policy <- search_context$cycle_policy
+  }
+  focal_edges <- tf_adjustment_search_focal_edges(focal_edges, search_context, target_tf, target_genes)
+  request_fingerprint <- tf_adjustment_search_fingerprint(list(
+    search_context = search_context$fingerprint,
+    target_tf = target_tf, focal_edges = focal_edges,
+    beta = as.numeric(beta), search_seed = search_seed))
   config <- list(
     edge_file = edge_file,
     outdir = outdir,
     beta = as.numeric(beta),
     confounder_confidence_threshold = as.numeric(confounder_confidence_threshold),
     search_starts = 1L,
-    search_seed = search_seed
+    search_seed = search_seed,
+    cycle_policy = cycle_policy,
+    focal_edges = focal_edges,
+    search_version = search_context$version,
+    search_fingerprint = request_fingerprint
   )
   results <- stats::setNames(vector("list", length(target_genes)), target_genes)
   attr(results, "target_tf") <- target_tf
@@ -246,6 +291,11 @@ query_TF_target_adjustment_sets <- function(
   attr(results, "adjustment_algorithm") <- "minimum_vertex_cut_v1"
   attr(results, "adjustment_beta") <- config$beta
   attr(results, "network_source") <- config$edge_file
+  attr(results, "search_version") <- config$search_version
+  attr(results, "search_fingerprint") <- request_fingerprint
+  attr(results, "network_fingerprint") <- search_context$source_fingerprint
+  attr(results, "search_context_summary") <- search_context[setdiff(names(search_context),
+    c("source_edges", "background_edges"))]
   if (!is.null(output_file)) {
     output_file <- normalizePath(output_file, winslash = "/", mustWork = FALSE)
     dir.create(dirname(output_file), recursive = TRUE, showWarnings = FALSE)
@@ -254,7 +304,8 @@ query_TF_target_adjustment_sets <- function(
       cache_compatible <- identical(attr(cached, "target_tf"), target_tf) &&
         identical(attr(cached, "adjustment_algorithm"), "minimum_vertex_cut_v1") &&
         identical(attr(cached, "adjustment_beta"), config$beta) &&
-        identical(attr(cached, "network_source"), config$edge_file) &&
+        identical(attr(cached, "search_version"), config$search_version) &&
+        identical(attr(cached, "search_fingerprint"), request_fingerprint) &&
         isTRUE(all.equal(
           as.numeric(attr(cached, "confounder_confidence_threshold")),
           config$confounder_confidence_threshold
@@ -277,15 +328,13 @@ query_TF_target_adjustment_sets <- function(
       workspace_dir <- getwd()
       tfregact_library <- dirname(find.package("TFRegAct"))
       parallel::clusterExport(
-        cluster, c("workspace_dir", "config", "tfregact_library"), envir = environment()
+        cluster, c("workspace_dir", "config", "tfregact_library", "search_context"), envir = environment()
       )
       parallel::clusterEvalQ(cluster, {
         setwd(workspace_dir)
         .libPaths(c(tfregact_library, .libPaths()))
         library(TFRegAct)
-        .tf_stage1_input_worker_network_bundle <- TFRegAct:::find_adjustment_dagitty_extract_bundle(
-          edge_file = config$edge_file
-        )
+        .tf_stage1_input_worker_search_context <- search_context
         NULL
       })
       batches <- split(pending, ceiling(seq_along(pending) / worker_count))
@@ -311,10 +360,6 @@ query_TF_target_adjustment_sets <- function(
         }
       }
     } else {
-      .tf_stage1_input_worker_network_bundle <- find_adjustment_dagitty_extract_bundle(
-        edge_file = edge_file
-      )
-      on.exit(rm(.tf_stage1_input_worker_network_bundle, inherits = FALSE), add = TRUE)
       checkpoint_genes <- if (checkpoint_count == 0L) {
         integer(0)
       } else {
@@ -327,7 +372,7 @@ query_TF_target_adjustment_sets <- function(
       for (gene_index in seq_along(pending)) {
         gene <- pending[[gene_index]]
         results[[gene]] <- tf_stage1_input_query_one_adjustment(
-          gene, target_tf, config, network_bundle = .tf_stage1_input_worker_network_bundle
+          gene, target_tf, config, search_context = search_context
         )
         if (!is.null(output_file) && gene_index %in% checkpoint_genes) {
           saveRDS(results, output_file)
@@ -345,6 +390,11 @@ query_TF_target_adjustment_sets <- function(
   attr(results, "adjustment_algorithm") <- "minimum_vertex_cut_v1"
   attr(results, "adjustment_beta") <- config$beta
   attr(results, "network_source") <- config$edge_file
+  attr(results, "search_version") <- config$search_version
+  attr(results, "search_fingerprint") <- request_fingerprint
+  attr(results, "network_fingerprint") <- search_context$source_fingerprint
+  attr(results, "search_context_summary") <- search_context[setdiff(names(search_context),
+    c("source_edges", "background_edges"))]
   if (!is.null(output_file)) saveRDS(results, output_file)
   results
 }
@@ -425,6 +475,14 @@ build_TF_stage1_screening_input <- function(
         predictor_sd_min = predictor_sd_min,
         standardize_predictors = standardize_predictors
       )
+      required_adjustment <- adjustment$recommended_adjustment_set$variable
+      lost_adjustment <- required_adjustment[toupper(required_adjustment) %in%
+        toupper(prepared$removed_zero_variance_tfs)]
+      if (length(lost_adjustment)) {
+        stop(sprintf("Required adjustment variable(s) have zero variance and cannot be estimated: %s. This axis is not treated as unconfounded.",
+                     paste(lost_adjustment, collapse = ", ")))
+      }
+      prepared$search_audit <- adjustment$search_audit
       metrics <- adjustment$filtered_recommended_adjustment_metrics
       metric_index <- match(toupper(prepared$feature_names), toupper(metrics$tf))
       if (anyNA(metric_index)) stop("Failed to map fitted predictors to adjustment-edge metrics.")
@@ -488,6 +546,10 @@ build_TF_stage1_screening_input <- function(
   attr(result, "condition_column") <- condition_column
   attr(result, "confidence_threshold") <- attr(direct_target_edges, "query_summary")$confidence_threshold
   attr(result, "confounder_confidence_threshold") <- attr(adjustment_results, "confounder_confidence_threshold")
+  attr(result, "adjustment_search_version") <- attr(adjustment_results, "search_version")
+  attr(result, "adjustment_search_fingerprint") <- attr(adjustment_results, "search_fingerprint")
+  attr(result, "adjustment_network_fingerprint") <- attr(adjustment_results, "network_fingerprint")
+  attr(result, "adjustment_search_context_summary") <- attr(adjustment_results, "search_context_summary")
   attr(result, "max_adjustment_sets") <- attr(adjustment_results, "max_adjustment_sets")
   attr(result, "search_starts") <- attr(adjustment_results, "search_starts")
   attr(result, "search_seed") <- attr(adjustment_results, "search_seed")

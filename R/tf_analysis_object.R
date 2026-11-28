@@ -295,6 +295,15 @@ build_TF_analysis_object_from_seurat <- function(
     layer = layer,
     make_unique = TRUE
   )
+  missing_predictors <- adj_df$tf[
+    !tf_gene_key(adj_df$tf) %in% tf_gene_key(rownames(expr))]
+  if (length(missing_predictors)) {
+    tf_stop(
+      paste0("Required graph-derived adjustment predictors are absent from the expression data: %s. ",
+             "The adjustment set cannot be silently reduced."),
+      paste(unique(missing_predictors), collapse = ", ")
+    )
+  }
   outcome_in_expr <- tf_gene_key(rownames(expr)) == target_gene_key
   if (any(outcome_in_expr)) {
     warning(

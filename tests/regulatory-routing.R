@@ -54,7 +54,10 @@ expect_error(ns$tf_hierarchical_sample_design(d, obj[[]][-1,], 'donor'), 'align'
 # Exercise public dispatch without resampling: real object construction and
 # preflight, with expensive graph/model operations replaced in a private scope.
 scope <- new.env(parent = ns)
-scope$find_adjustment_dagitty <- function(...) list()
+scope$find_adjustment_dagitty <- function(...) {
+  scope$last_cycle_policy <- list(...)$cycle_policy
+  list()
+}
 scope$build_TF_analysis_object_from_seurat <- function(..., sample = NULL) {
   value <- a
   if (is.null(sample)) value$sample <- NULL
@@ -78,11 +81,16 @@ for (type in c('single_cell','bulk')) for (condition in c(FALSE,TRUE)) {
     input_case <- create_TF_computation_input(obj, 'T','Y', data_type = type,
       sample_column = if (type == 'single_cell') 'donor' else NULL,
       condition_column = if (condition) 'group' else NULL)
-    result <- pipeline(input = input_case, stage2_model = requested)
+    cycle_policy <- if (condition) "project" else "error"
+    result <- pipeline(input = input_case, stage2_model = requested,
+                       adjustment_cycle_policy = cycle_policy)
     expected <- if (!condition) 'no_interaction' else if (type == 'single_cell') 'hierarchical' else requested
     stopifnot(scope$last_route == expected, result$stage2_model == expected,
-      result$direction_summary$data_type == type)
+      result$direction_summary$data_type == type,
+      identical(scope$last_cycle_policy, cycle_policy))
   }
 }
+default_result <- pipeline(input = input)
+stopifnot(identical(scope$last_cycle_policy, "project"))
 expect_error(pipeline(input = input, data_type = 'bulk'), 'disagrees')
 cat('PASS: all routes, sample alignment, replicate guards, and network Normal Stage 2 priors.\n')
