@@ -18,9 +18,25 @@ struct SamplerCounters {
   double rejections = 0;
 };
 
-double log_phi_plus_exp(double eta, double log_phi) {
-  return std::max(eta, log_phi) +
-    std::log1p(std::exp(-std::abs(eta - log_phi)));
+// NB log likelihood up to a constant that does not depend on eta. For bulk
+// counts, subtracting y*eta from (y+phi)*log(phi+exp(eta)) loses enough precision
+// to invalidate an otherwise correct ARS tangent. Both branches sum negative
+// terms without that cancellation.
+double nb_log_kernel(double y, double eta, double phi, double log_phi) {
+  const double t = eta - log_phi;
+  if (t >= 0) return -phi * t - (y + phi) * std::log1p(std::exp(-t));
+  return y * t - (y + phi) * std::log1p(std::exp(t));
+}
+
+// Algebraically y - (y+phi)*logistic(t), without subtracting large counts.
+double nb_score(double y, double eta, double phi, double log_phi) {
+  const double t = eta - log_phi;
+  if (t >= 0) {
+    const double e = std::exp(-t);
+    return (y * e - phi) / (1 + e);
+  }
+  const double e = std::exp(t);
+  return (y - phi * e) / (1 + e);
 }
 
 double log_uniform() {
@@ -255,8 +271,10 @@ Rcpp::List tf_activity_gibbs_ars_cpp(
   const int iterations = warmup + samples;
   Rcpp::NumericVector auxiliary(cells), activity(cells), standardized(cells), log_phi(genes);
   Rcpp::LogicalVector active(cells);
+  double likelihood_constant = 0;
   for (int g = 0; g < genes; ++g) {
     log_phi[g] = std::log(phi[g]);
+    likelihood_constant -= cells * phi[g] * log_phi[g];
     if (!has_condition) delta[g] = 0;
   }
   for (int i = 0; i < cells; ++i) {
@@ -278,7 +296,7 @@ Rcpp::List tf_activity_gibbs_ars_cpp(
     const double predictor = (value - center) / scale;
     for (int g = 0; g < genes; ++g) {
       const double eta = eta0(i, g) + predictor * (beta_value[g] + shift[i] * delta_value[g]);
-      result += y(i, g) * eta - (y(i, g) + phi[g]) * log_phi_plus_exp(eta, log_phi[g]);
+      result += nb_log_kernel(y(i, g), eta, phi[g], log_phi[g]);
     }
     return result;
   };
@@ -321,9 +339,8 @@ Rcpp::List tf_activity_gibbs_ars_cpp(
           const double delta_value = interaction ? value : delta[g];
           const double eta = eta0(i, g) + standardized[i] * (beta_value + shift[i] * delta_value);
           const double predictor = standardized[i] * (interaction ? shift[i] : 1);
-          log_density += y(i, g) * eta - (y(i, g) + phi[g]) * log_phi_plus_exp(eta, log_phi[g]);
-          derivative += predictor * (y(i, g) - (y(i, g) + phi[g]) *
-            R::plogis(eta - log_phi[g], 0, 1, true, false));
+          log_density += nb_log_kernel(y(i, g), eta, phi[g], log_phi[g]);
+          derivative += predictor * nb_score(y(i, g), eta, phi[g], log_phi[g]);
         }
         return DensityPoint{value, log_density, derivative};
       };
@@ -344,9 +361,8 @@ Rcpp::List tf_activity_gibbs_ars_cpp(
           for (int g = 0; g < genes; ++g) {
             const double coefficient = (beta[g] + shift[i] * delta[g]) / scale;
             const double eta = eta0(i, g) + coefficient * (value - center);
-            log_density += y(i, g) * eta - (y(i, g) + phi[g]) * log_phi_plus_exp(eta, log_phi[g]);
-            derivative += coefficient * (y(i, g) - (y(i, g) + phi[g]) *
-              R::plogis(eta - log_phi[g], 0, 1, true, false));
+            log_density += nb_log_kernel(y(i, g), eta, phi[g], log_phi[g]);
+            derivative += coefficient * nb_score(y(i, g), eta, phi[g], log_phi[g]);
           }
           return DensityPoint{value, log_density, derivative};
         };
@@ -396,7 +412,9 @@ Rcpp::List tf_activity_gibbs_ars_cpp(
         if (iteration < warmup) ++warmup_moves; else ++retained_moves;
       }
     }
-    log_joint_trace[iteration] = final_joint;
+    // Retain the historical trace convention while sampling with the stable
+    // shifted kernel; the fixed offset cancels from all acceptance ratios.
+    log_joint_trace[iteration] = final_joint + likelihood_constant;
     if (iteration >= warmup) {
       const int draw = iteration - warmup;
       double activity_total = 0;

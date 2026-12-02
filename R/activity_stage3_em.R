@@ -1446,7 +1446,7 @@ run_TF_EM_latent_activity <- function(
   settings <- list(
     algorithm = algorithm,
     algorithm_version = if (identical(algorithm, "gibbs_ars")) {
-      "stage2_posterior_normal_gibbs_ars_v3"
+      "stage2_posterior_normal_gibbs_ars_v4"
     } else "stage2_posterior_normal_em_v4",
     iter_warmup = iter_warmup,
     iter_sampling = iter_sampling,

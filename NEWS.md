@@ -1,3 +1,11 @@
+# TFRegAct 0.0.0.9009
+
+- Stabilize Stage 3 negative-binomial log densities and scores for large bulk
+  read counts. Equivalent formulas avoid cancellation that could incorrectly
+  trigger the ARS upper-envelope check; the check and posterior model are retained.
+- Preserve the previous log-joint trace constant and invalidate older Stage 3
+  sampling caches. Stage 1/2 fits and coefficient-prior definitions are unchanged.
+
 # TFRegAct 0.0.0.9008
 
 - Default activity target-edge confidence is now 1. Default confounder confidence
