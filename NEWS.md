@@ -1,3 +1,15 @@
+# TFRegAct 0.0.0.9010
+
+- Export `TF_activity_batch()` for sequential scoring of a TF vector in one
+  Seurat dataset. TFs are intersected with both counts and predictor features;
+  missing, constant and failed TFs are recorded without stopping the batch.
+- Return a compact named score list, aligned by cell identifiers, with status
+  attributes. `output = NULL` saves no results; a directory or RDS path saves
+  only this list and refreshes it after each TF.
+- Expose optional condition and technical-batch columns and forward other
+  single-TF settings unchanged. Retain a sourceable script under `inst/scripts`.
+  The inference models and their defaults are unchanged.
+
 # TFRegAct 0.0.0.9009
 
 - Stabilize Stage 3 negative-binomial log densities and scores for large bulk

@@ -375,6 +375,57 @@ activity_seurat <- activity_fit$seurat_object
 head(activity_fit$pipeline_result$em_fit$activity_summary)
 ```
 
+### Batch activity scoring
+
+The exported `TF_activity_batch()` function runs the single-TF model for a TF
+vector. Use a Seurat object containing raw
+`RNA/counts`, normalized `RNA/data` and sample metadata. Feature row names must
+use the same gene symbols as the requested TF vector; map Ensembl IDs before
+inference, resolving duplicated/ambiguous symbols explicitly. Subset the object
+to the intended cell population before calling the batch wrapper.
+
+```r
+library(TFRegAct)
+
+scores <- TF_activity_batch(
+  seurat_obj = endothelial_cells,
+  tfs = c("KLF2", "ERG", "SMAD3"),
+  output = NULL,
+  condition_column = NULL,
+  batch_column = NULL,       # or "batch" for a known technical-batch column
+  target_confidence_threshold = 3,
+  confounder_confidence_threshold = 5,
+  cores = 4
+)
+scores[["KLF2"]]            # named numeric vector, cell/sample IDs as names
+attr(scores, "status")      # all requested TFs, including missing/failed ones
+attr(scores, "missing_tfs")
+```
+
+`output = NULL` returns scores without saving results. Set `output` to a
+directory to write `TF_activity_scores.rds`, or give an explicit `.rds` path.
+Only the compact score list and its status attributes are saved; full fits,
+Seurat copies and per-TF sampling checkpoints are not persisted. The score file
+is refreshed after every TF and replaced on a new invocation; the wrapper does
+not automatically reuse old scores or resume interrupted single-TF sampling.
+
+The TF vector is deduplicated and intersected with the specified counts and
+predictor-layer feature names before any TF fit. Missing TFs are reported;
+failed TFs do not stop the remaining batch. Only successful, finite scores enter
+the named list, aligned by the cells actually returned by the main function.
+All successful TFs must cover the same cell set. In contrast to the single-TF
+example's condition defaults, the wrapper defaults to `condition_column=NULL`;
+pass a column and its control/disease levels explicitly for condition adjustment.
+`batch_column` also defaults to `NULL`. Supply an actual technical-batch column
+to include the existing model's batch terms; this does not guarantee batch-free
+activity scores. A biological-sample ID is not automatically a technical batch.
+Other main-function parameters, including subsetting and a shared full-prior
+`adjustment_search_context`, can be passed in `...`. The wrapper never truncates
+the adjustment-search graph to the scoring panel.
+
+For workflows that source a script, `inst/scripts/TF_activity_batch.R` remains
+available; it loads the same exported function from the installed package.
+
 Arguments omitted from the examples use the defaults below. In most analyses,
 users only need to set the input data, TF/gene, condition and batch columns,
 confidence thresholds, and output behaviour. Prior, sampling, and numerical
