@@ -36,22 +36,26 @@ inference: set `condition_column = NULL` when it is unavailable or should not
 be adjusted for. Internally, available condition and batch variables are
 encoded in a nuisance design matrix. Declare `data_type` explicitly as
 `"single_cell"` (the default) or `"bulk"`. For single-cell data with condition,
-also supply `sample_column`, identifying independent biological samples,
-not condition labels or sequencing batches.
+`sample_column = NULL` (the default) estimates a cell-level TF-by-condition
+effect without a sample hierarchy. Supply `sample_column` to select the
+sample-level hierarchy instead; this column identifies independent biological
+samples, not condition labels or sequencing batches.
 
 Regulatory Stage 2 is selected automatically:
 
-| Data type | Condition | Stage 2 |
-|---|---|---|
-| Single-cell | Present | Hierarchical sample intercepts and focal-TF slopes, including a condition slope difference |
-| Bulk | Present | Original model selected by `stage2_model` |
-| Either | Absent (`condition_column = NULL`) | Original model without a condition interaction |
+| Data type | Condition | `sample_column` | Stage 2 |
+|---|---|---|---|
+| Single-cell | Present | `NULL` (default) | Cell-level focal-TF-by-condition interaction (`target_interaction`), without sample random effects |
+| Single-cell | Present | Biological-sample column | Hierarchical sample intercepts and focal-TF slopes, including a condition slope difference (`hierarchical`) |
+| Bulk | Present | Either | Original model selected by `stage2_model` |
+| Either | Absent (`condition_column = NULL`) | Either | Original model without a condition interaction (`no_interaction`) |
 
 Stage 1 remains unchanged. `stage2_model` controls the bulk branch only when
 condition is present; it does not override the conditioned single-cell route.
-See [the hierarchical algorithm](docs/regulatory_hierarchical.md) for the model,
-input checks and interpretation. Recreate previously serialized input objects
-with the new constructor so that their type and biological-sample column are explicit.
+See [the regulatory models](docs/regulatory_hierarchical.md) for both single-cell
+models, input checks and interpretation. Recreate previously serialized input
+objects with the new constructor so that their type and biological-sample
+column are explicit.
 
 ```r
 library(TFRegAct)
@@ -61,7 +65,7 @@ edge_input <- create_TF_computation_input(
   target_tf = "ATF4",
   target_gene = "ATF3",
   data_type = "single_cell",
-  sample_column = "orig.ident", # biological sample, not condition or batch
+  sample_column = NULL, # default: cell-level condition slope difference
   condition_column = "sample",
   control_level = "Normal",
   disease_level = "AAA"
@@ -76,19 +80,38 @@ edge_fit <- TF_regulatory_direction_computation(
 edge_fit$direction_summary
 ```
 
-The conditioned single-cell model centers retained TF predictors within each
-biological sample and estimates sample-specific intercepts and focal-TF slopes.
+The default conditioned single-cell model uses cell-level expression predictors
+and a focal-TF-by-condition interaction, without within-sample centering or sample
+random effects. To estimate the condition difference across biological samples,
+construct the input with a biological-sample column:
+
+```r
+sample_edge_input <- create_TF_computation_input(
+  seurat_obj = macrophages,
+  target_tf = "ATF4", target_gene = "ATF3",
+  data_type = "single_cell", sample_column = "orig.ident",
+  condition_column = "sample", control_level = "Normal", disease_level = "AAA"
+)
+sample_edge_fit <- TF_regulatory_direction_computation(
+  input = sample_edge_input, batch_column = "batch"
+)
+sample_edge_fit$stage2_fit$sample_map
+```
+
+The sample-level model centers retained TF predictors within each biological
+sample and estimates sample-specific intercepts and focal-TF slopes.
 Stage 1 retains its confidence-weighted directional Laplace prior; Stage 2 uses
 network-informed Normal coefficient priors. Stage 1 posterior summaries are used
-for screening and initialization, not to construct the Stage 2 prior. Each condition must
-have at least two biological samples with within-sample focal-TF variation. Missing sample IDs, samples
-spanning conditions, and a rank-deficient condition/batch design are rejected.
+for screening and initialization, not to construct the Stage 2 prior. The
+sample-level model requires at least two biological samples with within-sample
+focal-TF variation in each condition. Missing sample IDs or samples spanning
+conditions are rejected when a sample column is supplied. Both models require
+a full-rank condition/batch design.
 
-Inspect the selected route, sample map, and condition-specific estimates with:
+Inspect the selected route and condition-specific estimates with:
 
 ```r
 edge_fit$stage2_model
-edge_fit$stage2_fit$sample_map
 edge_fit$stage2_fit$fit$summary(c(
   "beta_target_control", "beta_target_disease", "beta_target_delta"
 ))
@@ -168,8 +191,8 @@ checked R-hat was 1.0134. These historical checks do not validate the current
 Normal prior or establish biological accuracy; rerun the script to assess the
 current implementation.
 
-`tests/regulatory-routing.R` checks all eight combinations of data type,
-condition availability and legacy Stage 2 choice, together with metadata
+`tests/regulatory-routing.R` checks combinations of data type, condition
+availability, sample-column selection and legacy Stage 2 choice, together with metadata
 alignment, biological-replicate guards and construction of the network-informed
 prior. It uses model substitutes for the dispatch checks and does not require
 MCMC or private data.
@@ -244,8 +267,8 @@ sampling iterations per chain by default. Regulatory-edge Stage 1 uses MCMC by
 default and also supports mean-field or full-rank variational inference.
 The subsequent activity MCMC and
 non-hierarchical regulatory Stage 2 call the same negative-binomial Stan model
-and MCMC fitting function. Conditioned single-cell regulatory Stage 2 instead
-uses the sample hierarchy. In both workflows, Stage 2 assigns a
+and MCMC fitting function. Conditioned single-cell regulatory Stage 2 uses the
+sample hierarchy when `sample_column` is supplied. In both workflows, Stage 2 assigns a
 network-informed Normal prior to each retained regulatory coefficient:
 
 ```text
@@ -444,7 +467,7 @@ when diagnostics indicate a problem.
 | `target_gene` | `NULL` | Target gene symbol. It may instead be supplied through `input`. |
 | `input` | `NULL` | A `TFComputationInput` object. Do not also supply `seurat_obj` or `data_file`. |
 | `data_type` | `"single_cell"` | `"single_cell"` or `"bulk"`; normally stored in the input object. |
-| `sample_column` | `NULL` | Biological-sample ID column, required for conditioned single-cell regulation; normally stored in the input object. |
+| `sample_column` | `NULL` | Conditioned single-cell regulation: `NULL` selects cell-level inference; a biological-sample ID column selects the sample hierarchy. Normally stored in the input object. |
 | `seurat_obj` | `NULL` | In-memory Seurat object when `input` is not used. |
 | `data_file` | `NULL` | `.RData` file containing an object named `pbmc`; alternative to `seurat_obj`. |
 | `output` | `FALSE` | `FALSE` returns results in memory, `TRUE` creates `<TF>_<gene>_output`, and a character value specifies a directory. |
@@ -493,7 +516,7 @@ when diagnostics indicate a problem.
 | `stage1_filter_interval` | `c(5, 95)` | Posterior percentile interval used to retain TF coefficients; the default is a central 90% interval. |
 | `correlation_filter` | `TRUE` | Remove redundant, direction-consistent highly correlated TF predictors. |
 | `correlation_threshold` | `0.7` | Absolute correlation threshold used by the redundancy filter. |
-| `stage2_model` | `"no_interaction"` | Bulk with condition: `"no_interaction"` or `"target_interaction"`. Conditioned single-cell data automatically use the hierarchy; absent condition forces the original no-interaction model. |
+| `stage2_model` | `"no_interaction"` | Bulk with condition: `"no_interaction"` or `"target_interaction"`. Conditioned single-cell routing follows `sample_column`: `NULL` selects the cell-level interaction, otherwise the sample hierarchy. Absent condition forces the original no-interaction model. |
 | `sample_intercept_sd_scale` | `1` | Half-Normal scale for sample-intercept heterogeneity in hierarchical Stage 2. |
 | `sample_slope_sd_scale` | `1` | Half-Normal scale for sample focal-TF slope heterogeneity in hierarchical Stage 2. |
 | `direction_effect` | `NULL` | Deprecated compatibility argument; non-`NULL` values are ignored with a warning. |

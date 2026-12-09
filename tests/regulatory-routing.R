@@ -5,9 +5,12 @@ expect_error <- function(expr, pattern) {
   stopifnot(inherits(e, 'error'), grepl(pattern, conditionMessage(e)))
 }
 for (type in c('single_cell', 'bulk')) for (condition in c(FALSE, TRUE)) {
-  for (requested in c('no_interaction', 'target_interaction')) {
-    observed <- ns$tf_regulatory_stage2_route(type, if (condition) 'group' else NULL, requested)
-    expected <- if (!condition) 'no_interaction' else if (type == 'single_cell') 'hierarchical' else requested
+  for (sample_column in list(NULL, 'donor')) for (requested in c('no_interaction', 'target_interaction')) {
+    observed <- ns$tf_regulatory_stage2_route(type, if (condition) 'group' else NULL,
+      requested, sample_column = sample_column)
+    expected <- if (!condition) 'no_interaction' else if (type == 'single_cell') {
+      if (is.null(sample_column)) 'target_interaction' else 'hierarchical'
+    } else requested
     stopifnot(identical(observed, expected))
   }
 }
@@ -20,6 +23,9 @@ input <- create_TF_computation_input(obj, 'T', 'Y', data_type = 'single_cell',
   sample_column = 'donor', condition_column = 'group')
 values <- ns$tf_computation_input_values(input)
 stopifnot(values$data_type == 'single_cell', values$sample_column == 'donor')
+cell_input <- create_TF_computation_input(obj, 'T', 'Y', data_type = 'single_cell',
+  condition_column = 'group')
+stopifnot(is.null(ns$tf_computation_input_values(cell_input)$sample_column))
 bulk <- create_TF_computation_input(obj, 'T', 'Y', data_type = 'bulk', condition_column = NULL)
 stopifnot(is.null(ns$tf_computation_input_values(bulk)$condition_column))
 expect_error(create_TF_computation_input(obj, 'T', data_type = 'invalid'), 'arg')
@@ -54,7 +60,9 @@ expect_error(ns$tf_hierarchical_sample_design(d, obj[[]][-1,], 'donor'), 'align'
 # Exercise public dispatch without resampling: real object construction and
 # preflight, with expensive graph/model operations replaced in a private scope.
 scope <- new.env(parent = ns)
+scope$graph_calls <- 0L
 scope$find_adjustment_dagitty <- function(...) {
+  scope$graph_calls <- scope$graph_calls + 1L
   scope$last_cycle_policy <- list(...)$cycle_policy
   list()
 }
@@ -77,20 +85,78 @@ for (route in c('hierarchical', 'no_interaction', 'target_interaction')) {
 pipeline <- TF_regulatory_direction_computation
 environment(pipeline) <- scope
 for (type in c('single_cell','bulk')) for (condition in c(FALSE,TRUE)) {
-  for (requested in c('no_interaction','target_interaction')) {
+  for (sample_column in list(NULL, 'donor')) for (requested in c('no_interaction','target_interaction')) {
     input_case <- create_TF_computation_input(obj, 'T','Y', data_type = type,
-      sample_column = if (type == 'single_cell') 'donor' else NULL,
+      sample_column = sample_column,
       condition_column = if (condition) 'group' else NULL)
     cycle_policy <- if (condition) "project" else "error"
     result <- pipeline(input = input_case, stage2_model = requested,
                        adjustment_cycle_policy = cycle_policy)
-    expected <- if (!condition) 'no_interaction' else if (type == 'single_cell') 'hierarchical' else requested
+    expected <- if (!condition) 'no_interaction' else if (type == 'single_cell') {
+      if (is.null(sample_column)) 'target_interaction' else 'hierarchical'
+    } else requested
     stopifnot(scope$last_route == expected, result$stage2_model == expected,
       result$direction_summary$data_type == type,
+      nrow(result$direction_summary) == 1L,
       identical(scope$last_cycle_policy, cycle_policy))
+    expected_level <- if (!condition) NULL else if (type == 'bulk') 'bulk' else {
+      if (is.null(sample_column)) 'cell' else 'sample'
+    }
+    stopifnot(identical(result$condition_comparison_level, expected_level),
+      identical(result$direction_summary$condition_comparison_level,
+        if (is.null(expected_level)) NA_character_ else expected_level))
   }
 }
 default_result <- pipeline(input = input)
-stopifnot(identical(scope$last_cycle_policy, "project"))
+stopifnot(identical(scope$last_cycle_policy, "project"),
+  identical(default_result$stage2_model, 'hierarchical'))
+# Omitting the biological-sample option must support an object without any
+# donor metadata, and automatically estimate delta with the cell-level model.
+no_donor <- obj
+no_donor$donor <- NULL
+direct_cell <- pipeline(target_tf = 'T', target_gene = 'Y', seurat_obj = no_donor,
+  condition_column = 'group')
+stopifnot(identical(scope$last_route, 'target_interaction'),
+  identical(direct_cell$stage2_model, 'target_interaction'),
+  identical(direct_cell$condition_comparison_level, 'cell'),
+  is.null(direct_cell$sample_column))
+input_cell <- pipeline(input = cell_input)
+stopifnot(identical(input_cell$stage2_model, direct_cell$stage2_model),
+  identical(input_cell$condition_comparison_level, 'cell'))
+# Persisted results must retain which inference unit and route were selected;
+# use the same mocked graph/fits, so no MCMC or durable test output is needed.
+(function() {
+  output_root <- tempfile('tfregact-routing-output-')
+  dir.create(output_root)
+  output_root <- normalizePath(output_root, winslash='/', mustWork=TRUE)
+  stopifnot(startsWith(output_root,
+    paste0(normalizePath(tempdir(), winslash='/', mustWork=TRUE), '/')))
+  on.exit(unlink(output_root, recursive=TRUE), add=TRUE)
+  for (mode in c('cell', 'sample')) {
+    args <- list(target_tf='T', target_gene='Y',
+      seurat_obj=if (mode=='cell') no_donor else obj,
+      condition_column='group', output=file.path(output_root, mode))
+    if (mode=='sample') args$sample_column <- 'donor'
+    returned <- do.call(pipeline, args)
+    saved <- readRDS(file.path(returned$output_dir, 'T_Y_regulatory_result.rds'))
+    expected_route <- if (mode=='cell') 'target_interaction' else 'hierarchical'
+    expected_sample <- if (mode=='cell') NULL else 'donor'
+    stopifnot(identical(saved$data_type, 'single_cell'),
+      identical(saved$sample_column, expected_sample),
+      identical(saved$stage2_model, expected_route),
+      identical(saved$condition_comparison_level, mode),
+      identical(saved$direction_summary$condition_comparison_level, mode),
+      identical(saved$condition_comparison_level, returned$condition_comparison_level))
+  }
+})()
+# A supplied sample option selects sample-level inference. Invalid options
+# must fail before invoking the costly complete-prior adjustment search.
+for (bad_sample in list('missing', 'group', '', NA_character_, c('donor', 'group'))) {
+  before <- scope$graph_calls
+  expect_error(pipeline(target_tf = 'T', target_gene = 'Y', seurat_obj = obj,
+    condition_column = 'group', sample_column = bad_sample), 'sample_column')
+  stopifnot(identical(scope$graph_calls, before))
+}
 expect_error(pipeline(input = input, data_type = 'bulk'), 'disagrees')
-cat('PASS: all routes, sample alignment, replicate guards, and network Normal Stage 2 priors.\n')
+expect_error(pipeline(input = cell_input, sample_column = 'donor'), 'disagrees')
+cat('PASS: default cell delta, explicit sample hierarchy, bulk routes, preflight guards, and Stage 2 priors.\n')

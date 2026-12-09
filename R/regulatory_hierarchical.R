@@ -1,10 +1,13 @@
 # Biological-sample hierarchy for the regulatory Stage 2 branch.
 # Keep X on the Stage 1 scale: within-sample centering changes its origin only.
-tf_regulatory_stage2_route <- function(data_type, condition_column, stage2_model) {
+tf_regulatory_stage2_route <- function(data_type, condition_column, stage2_model,
+                                       sample_column = NULL) {
   data_type <- match.arg(data_type, c("single_cell", "bulk"))
   stage2_model <- match.arg(stage2_model, c("no_interaction", "target_interaction"))
   if (is.null(condition_column)) return("no_interaction")
-  if (identical(data_type, "single_cell")) return("hierarchical")
+  if (identical(data_type, "single_cell")) {
+    return(if (is.null(sample_column)) "target_interaction" else "hierarchical")
+  }
   stage2_model
 }
 

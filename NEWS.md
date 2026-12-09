@@ -1,3 +1,13 @@
+# TFRegAct 0.0.0.9011
+
+- Conditioned single-cell regulatory inference now defaults to a cell-level
+  focal-TF interaction when `sample_column = NULL`. Supplying a biological-sample
+  column selects the existing hierarchical intercept-and-slope model.
+- Record `condition_comparison_level` in returned and saved regulatory results.
+  Both interaction routes estimate disease-minus-control `beta_target_delta`.
+- Keep no-condition inference without interaction and retain the existing bulk
+  `stage2_model` choice. Confidence priors and filtering defaults are unchanged.
+
 # TFRegAct 0.0.0.9010
 
 - Export `TF_activity_batch()` for sequential scoring of a TF vector in one

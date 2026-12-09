@@ -45,6 +45,14 @@
 #' are optional; set the corresponding argument to `NULL` to omit it. When
 #' present, both are encoded in one nuisance design matrix shared by Stage 1
 #' and Stage 2.
+#' For single-cell data with condition, `sample_column = NULL` (default)
+#' fits the focal TF-by-condition interaction at the cell level, without
+#' sample random effects. Supplying a biological-sample column selects the
+#' hierarchical model with sample intercepts and focal-TF slopes instead.
+#' Without condition, Stage 2 has no interaction. Bulk data retain the
+#' `stage2_model` choice. The returned `condition_comparison_level` records
+#' the level used; `beta_target_delta` is disease minus control in either
+#' interaction model.
 #' The workflow searches a target-specific adjustment set, fits a sparse Stage 1
 #' model by MCMC (default) or variational inference, removes unsupported
 #' non-target TFs, then fits Stage 2 exclusively by MCMC. `output`
@@ -172,9 +180,15 @@ TF_regulatory_direction_computation <- function(
   }
   if (!ncol(pbmc)) .tf_regulatory_direction_stop("No cells remain after subsetting.")
   stage2_requested_model <- stage2_model
-  stage2_model <- tf_regulatory_stage2_route(data_type, condition_column, stage2_model)
+  stage2_model <- tf_regulatory_stage2_route(data_type, condition_column, stage2_model,
+                                            sample_column = sample_column)
+  condition_comparison_level <- if (is.null(condition_column)) NULL else if (
+    identical(data_type, "single_cell")) {
+    if (identical(stage2_model, "hierarchical")) "sample" else "cell"
+  } else "bulk"
   message("Stage 2 route: ", stage2_model, " (", data_type,
-    if (is.null(condition_column)) ", no condition)." else ", with condition).")
+    if (is.null(condition_column)) ", no condition)." else
+      paste0(", ", condition_comparison_level, "-level condition comparison)."))
   if (!is.null(condition_column)) {
     if (!(condition_column %in% names(pbmc[[]])) ||
         anyNA(pbmc[[]][[condition_column]]) ||
@@ -182,9 +196,14 @@ TF_regulatory_direction_computation <- function(
       .tf_regulatory_direction_stop("`condition_column` must contain exactly two nonmissing levels after subsetting; use NULL to omit condition.")
     }
   }
-  if (identical(stage2_model, "hierarchical") &&
-      (is.null(sample_column) || sample_column %in% c(condition_column, batch_column) ||
+  if (!is.null(sample_column) &&
+      (!is.character(sample_column) || length(sample_column) != 1L ||
+       is.na(sample_column) || !nzchar(sample_column) ||
        !(sample_column %in% names(pbmc[[]])))) {
+    .tf_regulatory_direction_stop("`sample_column` must be NULL or the name of one existing biological-sample metadata column.")
+  }
+  if (identical(stage2_model, "hierarchical") &&
+      sample_column %in% c(condition_column, batch_column)) {
     .tf_regulatory_direction_stop("Supply a biological `sample_column` distinct from condition and batch for conditioned single-cell data.")
   }
 
@@ -289,6 +308,8 @@ TF_regulatory_direction_computation <- function(
     )
   }
   stage2_elapsed <- as.numeric(difftime(Sys.time(), stage2_started, units = "secs"))
+  stage2_fit$condition_comparison_level <- condition_comparison_level
+  stage2_fit$hierarchical_model <- identical(stage2_model, "hierarchical")
 
   beta_draws <- tf_get_beta_draws_matrix(stage2_fit)
   target_index <- match(toupper(target_tf), toupper(colnames(beta_draws)))
@@ -298,6 +319,7 @@ TF_regulatory_direction_computation <- function(
     target_tf = target_tf, target_gene = target_gene,
     stage1_inference = stage1_inference, stage2_model = stage2_model,
     data_type = data_type,
+    condition_comparison_level = if (is.null(condition_comparison_level)) NA_character_ else condition_comparison_level,
     posterior_mean = mean(target_beta), posterior_median = stats::median(target_beta),
     q05 = unname(stats::quantile(target_beta, 0.05)),
     q95 = unname(stats::quantile(target_beta, 0.95)),
@@ -316,12 +338,20 @@ TF_regulatory_direction_computation <- function(
   if (persist_output) {
     utils::write.csv(direction_summary, file.path(work_dir, paste0(target_tf, "_", target_gene, "_direction_summary.csv")), row.names = FALSE)
     utils::write.csv(timing, file.path(work_dir, paste0(target_tf, "_", target_gene, "_timing.csv")), row.names = FALSE)
-    saveRDS(list(adjustment = adjustment, analysis_object = analysis_object, filtered_analysis_object = filtered_analysis_object, stage1_fit = stage1_fit, stage1_inference = stage1_inference, stage2_fit = stage2_fit, direction_summary = direction_summary, timing = timing), file.path(work_dir, paste0(target_tf, "_", target_gene, "_regulatory_result.rds")))
+    saveRDS(list(data_type = data_type, sample_column = sample_column,
+      stage2_model = stage2_model, stage2_requested_model = stage2_requested_model,
+      condition_comparison_level = condition_comparison_level,
+      adjustment = adjustment, analysis_object = analysis_object,
+      filtered_analysis_object = filtered_analysis_object, stage1_fit = stage1_fit,
+      stage1_inference = stage1_inference, stage2_fit = stage2_fit,
+      direction_summary = direction_summary, timing = timing),
+      file.path(work_dir, paste0(target_tf, "_", target_gene, "_regulatory_result.rds")))
   }
 
   invisible(structure(list(
     target_tf = target_tf, target_gene = target_gene,
     data_type = data_type, sample_column = sample_column,
+    condition_comparison_level = condition_comparison_level,
     stage2_model = stage2_model, stage2_requested_model = stage2_requested_model,
     output_dir = if (persist_output) normalizePath(work_dir, winslash = "/", mustWork = TRUE) else NULL,
     adjustment = adjustment, analysis_object = analysis_object,
