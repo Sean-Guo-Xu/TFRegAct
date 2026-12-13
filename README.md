@@ -655,7 +655,9 @@ activity_fit <- TF_activity_computation(
 
 ## Optional smoothing and visualization
 
-After activity inference, optionally smooth scores and plot the result.
+After activity inference, `smooth_TF_activity()` uses the 7 nearest neighbours
+by default, excluding the cell itself. The example below sets `k = 15`
+explicitly to reproduce the archived scores and figures.
 The figures below were generated with the earlier posterior-informed Normal
 Stage 2 model and are retained as plotting examples. Regenerate activity under
 the current network-informed Normal model before using them as current results.

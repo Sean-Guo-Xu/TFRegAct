@@ -2,7 +2,7 @@
 \alias{smooth_TF_activity}
 \title{UMI-Adaptive KNN Smoothing of Inferred TF Activity}
 \usage{
-smooth_TF_activity(score, coordinate, umi, batch = NULL, k = 15L)
+smooth_TF_activity(score, coordinate, umi, batch = NULL, k = 7L)
 }
 \arguments{
 \item{score}{A named nonnegative numeric vector for one TF, or a numeric matrix
@@ -19,7 +19,7 @@ integrated.cca. Named labels are aligned to score cells; unnamed labels must be
 in score-cell order. A supplied label vector selects integrated.cca even if it
 contains only one unique label.}
 \item{k}{Number of neighbours excluding the query cell. An integer between one
-and the number of score cells minus one. Default 15.}
+and the number of score cells minus one. Default 7.}
 }
 \value{Smoothed numeric scores with the same vector or matrix form, cell order,
 and names as \code{score}. Input scores are not modified.}

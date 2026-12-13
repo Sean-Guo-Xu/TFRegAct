@@ -49,7 +49,10 @@ set.seed(42)
 x <- matrix(runif(120), 3, dimnames = list(c('T1', 'T2', 'constant'), paste0('c', 1:40)))
 x[3, ] <- .2
 xy <- matrix(rnorm(80), 40, dimnames = list(colnames(x), c('UMAP_1', 'UMAP_2')))
-y <- smooth_TF_activity(x, xy, runif(40, 10, 100), k = 15)
+depth <- runif(40, 10, 100)
+y <- smooth_TF_activity(x, xy, depth)
+stopifnot(identical(y, smooth_TF_activity(x, xy, depth, k = 7L)),
+          !identical(y, smooth_TF_activity(x, xy, depth, k = 15L)))
 stopifnot(max(abs(y[3, ] - .2)) < 1e-14,
           all(y >= apply(x, 1, min) - 1e-14), all(y <= apply(x, 1, max) + 1e-14))
 

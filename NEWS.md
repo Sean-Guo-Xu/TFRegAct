@@ -1,3 +1,8 @@
+# TFRegAct 0.0.0.9012
+
+- `smooth_TF_activity()` now uses 7 neighbours by default. Set `k = 15` to
+  reproduce the previous default.
+
 # TFRegAct 0.0.0.9011
 
 - Conditioned single-cell regulatory inference now defaults to a cell-level

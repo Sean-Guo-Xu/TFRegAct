@@ -15,7 +15,7 @@
 #'   unnamed values must be in score-cell order.
 #' @param batch NULL for UMAP, or a vector of nonmissing batch labels, one per
 #'   score cell, for integrated.cca. Named labels are aligned by cell.
-#' @param k Number of neighbours, excluding the query cell. Default 15.
+#' @param k Number of neighbours, excluding the query cell. Default 7.
 #' @return A numeric vector or matrix matching the score's cell order and names.
 #'   Original scores are not modified. Posterior uncertainty is not recomputed.
 #' @details The retained fraction is U_i / (U_i + mean neighbour UMI).
@@ -26,7 +26,7 @@
 #'   Coordinate labels are checked, but the caller is responsible for supplying
 #'   the specified reduction rather than merely relabelling another embedding.
 #' @export
-smooth_TF_activity <- function(score, coordinate, umi, batch = NULL, k = 15L) {
+smooth_TF_activity <- function(score, coordinate, umi, batch = NULL, k = 7L) {
   fail <- function(...) stop(sprintf(...), call. = FALSE)
   real_numeric <- function(x) is.numeric(x) && !is.complex(x)
   valid_names <- function(x) {
