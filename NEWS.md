@@ -1,3 +1,11 @@
+# TFRegAct 0.0.0.9013
+
+- Regulatory inference now uses the direct focal edge's confidence in both
+  stages. Previously, the zero-length path from the focal TF to itself
+  diluted this score. Refit regulatory models to use the corrected prior.
+- Adjustment TF weighting and activity scores are unchanged. Cached
+  adjustment metrics are refreshed on the next query.
+
 # TFRegAct 0.0.0.9012
 
 - `smooth_TF_activity()` now uses 7 neighbours by default. Set `k = 15` to

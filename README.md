@@ -492,7 +492,7 @@ when diagnostics indicate a problem.
 | `adjustment_search_starts` | `1` | Compatibility argument; ignored. Exact minimum-cut search runs once per query, without random restarts. |
 | `adjustment_search_cores` | `4` | Compatibility argument for single-query search; the minimum-cut solver uses one core. |
 | `max_adjustment_sets` | `NULL` | Deprecated compatibility argument; ignored by minimum-cut search. |
-| `dagitty_beta` | `2` | Relative weight given to confidence on paths towards the target gene when adjustment sets are scored. |
+| `dagitty_beta` | `2` | Weight of the path to the target gene relative to the path to the focal TF for adjustment TFs. The focal TF retains its direct edge confidence in both stages. |
 | `gamma` | `1` | Stage 1 directional-Laplace beta-prior scale, corresponding to activity `beta_prior_scale`. Stage 2 uses the fixed network-informed Normal mapping above. |
 | `eta` | `0.5` | Exponent controlling how confidence changes the Stage 1 beta-prior scale. |
 | `r_dir` | `3` | Stage 1 shrinkage ratio on effects opposing the network direction. |
@@ -570,7 +570,7 @@ when diagnostics indicate a problem.
 | `confounder_confidence_threshold` | `5` | Minimum network confidence for candidate confounder edges. |
 | `adjustment_search_starts` | `1` | Compatibility argument; ignored. Exact minimum-cut search runs once per target gene. Activity `cores` still parallelizes different target genes. |
 | `max_adjustment_sets` | `NULL` | Deprecated compatibility argument; ignored by minimum-cut search. |
-| `dagitty_beta` | `2` | Relative weight given to confidence on paths towards each target gene. |
+| `dagitty_beta` | `2` | Weight of the path to the target gene relative to the path to the focal TF for adjustment TFs. The focal TF retains its direct edge confidence. |
 | `beta_prior_scale` | `1` | Base directional-Laplace beta-prior scale in Stage 1. Stage 2 uses the fixed network-informed Normal mapping; Stage 3 uses the Stage 2 posterior Gaussian approximation. |
 | `eta` | `0.5` | Exponent controlling how confidence changes the Stage 1 beta-prior scale. |
 | `r_dir` | `3` | Stage 1 shrinkage ratio on effects opposing the network direction. |

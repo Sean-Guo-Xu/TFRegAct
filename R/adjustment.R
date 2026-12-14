@@ -644,7 +644,11 @@ find_adjustment_dagitty_build_recommended_metrics <- function(
       0
     }
     avg_to_tf <- if (is.finite(to_tf$distance)) to_tf$avg_confidence else 0
-    overall_avg <- if (is.finite(path_distance) && path_distance > 0 && is.finite(to_tf$distance)) {
+    # The focal TF has no path evidence to itself. Its direct edge supplies
+    # the entire confidence, independently of the adjustment-path weight.
+    overall_avg <- if (v == tf_query && path_distance == 1) {
+      avg_to_gene
+    } else if (is.finite(path_distance) && path_distance > 0 && is.finite(to_tf$distance)) {
       (beta * avg_to_gene + avg_to_tf) / (1 + beta)
     } else if (is.finite(path_distance) && path_distance > 0) {
       avg_to_gene

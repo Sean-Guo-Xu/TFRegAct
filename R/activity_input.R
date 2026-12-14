@@ -266,6 +266,7 @@ query_TF_target_adjustment_sets <- function(
   focal_edges <- tf_adjustment_search_focal_edges(focal_edges, search_context, target_tf, target_genes)
   request_fingerprint <- tf_adjustment_search_fingerprint(list(
     search_context = search_context$fingerprint,
+    metrics_version = "direct_focal_confidence_v1",
     target_tf = target_tf, focal_edges = focal_edges,
     beta = as.numeric(beta), search_seed = search_seed))
   config <- list(

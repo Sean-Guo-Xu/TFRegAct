@@ -66,8 +66,10 @@ first[["Y1"]]$cache_marker <- "old_source"
 saveRDS(first, cache_file)
 write_prior(prior[prior$target != "Y1", , drop = FALSE])
 changed <- run(edge_file = source_file, output_file = cache_file)
+metrics <- changed[["Y1"]]$filtered_recommended_adjustment_metrics
 stopifnot(is.null(changed[["Y1"]]$cache_marker),
   changed[["Y1"]]$selected_adjustment_set_size == 0L,
+  identical(metrics$overall_avg_confidence[metrics$tf == "X"], 1),
   !identical(attr(first, "search_fingerprint"), attr(changed, "search_fingerprint")))
 
 # A legacy cache without the complete-prior signature is never accepted.
@@ -106,7 +108,9 @@ cyclic_context <- prepare(network = cyclic_prior, confounder_confidence_threshol
 cyclic <- run(search_context = cyclic_context)
 for (gene in names(cyclic)) {
   value <- cyclic[[gene]]
+  metrics <- value$filtered_recommended_adjustment_metrics
   stopifnot(identical(value$status, "ok"),
+    identical(metrics$overall_avg_confidence[metrics$tf == "X"], 1),
     identical(value$search_audit$cycle_policy, "project"),
     isTRUE(value$search_audit$projection_applied),
     identical(value$search_audit$optimality_scope, "explicit_projected_dag"),
