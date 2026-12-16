@@ -208,7 +208,7 @@ optimization, including beta = 0.
 For activity inference, omit `target_gene`. The function identifies direct
 targets, finds target-specific adjustment sets, performs screening and MCMC
 refinement, then returns a Seurat object containing `<TF>_activity_A`.
-By default, the minimum confidence is 1 for direct target edges and 5 for edges
+By default, the minimum confidence is 3 for direct target edges and 5 for edges
 in the activity adjustment network. Both workflows use an exact
 minimum-vertex-cut solver on the moralized ancestor subgraph of the back-door
 graph. The selected set has the
@@ -247,7 +247,7 @@ search <- prepare_TF_adjustment_search_context(
 fit <- TF_activity_computation(
   seurat_obj = cells, target_tf = "FOXM1", condition_column = NULL,
   network_edge_file = full_prior,
-  target_confidence_threshold = 1, confounder_confidence_threshold = 5,
+  target_confidence_threshold = 3, confounder_confidence_threshold = 5,
   adjustment_search_context = search
 )
 ```
@@ -565,7 +565,7 @@ when diagnostics indicate a problem.
 | `cores` | `4` | Gene workers, each processing one gene at a time; Stage 2 runs up to `mcmc_parallel_chains` chains per worker. Also used for Stage 3 nuisance-component parallelism. |
 | `seed` | `123` | Main pipeline random seed. |
 | `network_edge_file` | package cache | FullMap regulatory-network file; normally left unchanged. |
-| `target_confidence_threshold` | `1` | Minimum confidence for direct target-TF-to-gene edges entering activity inference. |
+| `target_confidence_threshold` | `3` | Minimum confidence for direct target-TF-to-gene edges entering activity inference. |
 | `target_confidence_override` | `NULL` | Optional named values or data frame replacing selected target-edge confidence values. |
 | `confounder_confidence_threshold` | `5` | Minimum network confidence for candidate confounder edges. |
 | `adjustment_search_starts` | `1` | Compatibility argument; ignored. Exact minimum-cut search runs once per target gene. Activity `cores` still parallelizes different target genes. |

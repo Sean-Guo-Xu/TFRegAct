@@ -92,15 +92,18 @@ before <- scope$pipeline_calls
 expect_error(run(context_arg = NULL, adjustment_cycle_policy = "error"), "directed cycles")
 stopifnot(scope$pipeline_calls == before)
 
-# Unspecified defaults retain confidence-1 target axes while excluding a
-# confidence-4 background fork, including its unmeasured LOW predictor.
-default_file <- write_prior(edge(c("X", "Z", "Z", "LOW", "LOW"),
-  c("Y1", "X", "Y1", "X", "Y1"), c(1, 5, 5, 4, 4)), "default-thresholds.RData")
+# Defaults retain the confidence-3 target, exclude the confidence-2 target
+# and ignore the confidence-4 background fork with its unmeasured LOW predictor.
+default_file <- write_prior(edge(c("X", "X", "Z", "Z", "LOW", "LOW"),
+  c("Y1", "Y2", "X", "Y1", "X", "Y1"), c(3, 2, 5, 5, 4, 4)), "default-thresholds.RData")
+default_targets <- ns$query_TF_direct_target_genes("X", edge_file = default_file)
+stopifnot(identical(default_targets$target_gene, "Y1"))
 default_context <- prepare_TF_adjustment_search_context(edge_file = default_file)
 default_fit <- api(seurat_obj = object, target_tf = "X", output = FALSE,
-  condition_column = NULL, network_edge_file = default_file, target_genes = "Y1",
+  condition_column = NULL, network_edge_file = default_file,
   adjustment_search_context = default_context, cores = 1L, seed = 42L)
-stopifnot(identical(default_fit$direct_target_edges$final_confidence, 1),
+stopifnot(identical(default_fit$direct_target_edges$target_gene, "Y1"),
+  identical(default_fit$direct_target_edges$final_confidence, 3),
   identical(default_fit$adjustment_results$Y1$recommended_adjustment_set$variable, "Z"),
   default_fit$adjustment_results$Y1$search_audit$filtered_background_edges == 2L,
   setequal(default_fit$screening_input$Y1$feature_names, c("X", "Z")))

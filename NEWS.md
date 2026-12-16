@@ -1,3 +1,10 @@
+# TFRegAct 0.0.0.9014
+
+- `TF_activity_computation()` and `TF_activity_batch()` now require a minimum
+  direct TF–target confidence score of 3 by default. Set
+  `target_confidence_threshold = 1` to restore the previous behavior.
+  The default adjustment-network threshold remains 5.
+
 # TFRegAct 0.0.0.9013
 
 - Regulatory inference now uses the direct focal edge's confidence in both

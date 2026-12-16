@@ -60,7 +60,7 @@
 #'   a time. Each MCMC stage can launch up to `cores * mcmc_parallel_chains`
 #'   chains. Stage 3 can fit up to `cores` selected posterior draws at a time.
 #' @param target_confidence_threshold Minimum confidence for focal TF-to-target
-#'   edges. Default 1; independent of the adjustment-network threshold.
+#'   edges. The default is 3, independent of the adjustment-network threshold.
 #' @param confounder_confidence_threshold Minimum prior-edge confidence for the
 #'   adjustment network. Default 5.
 #' @param target_network_edge_file Optional separate prior used to select focal
@@ -117,7 +117,7 @@ TF_activity_computation <- function(
   cores = 4L,
   seed = 123L,
   network_edge_file = .tfregact_default_network_file(),
-  target_confidence_threshold = 1,
+  target_confidence_threshold = 3,
   target_confidence_override = NULL,
   confounder_confidence_threshold = 5,
   adjustment_search_starts = 1L,
