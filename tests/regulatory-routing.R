@@ -71,14 +71,18 @@ scope$build_TF_analysis_object_from_seurat <- function(..., sample = NULL) {
   if (is.null(sample)) value$sample <- NULL
   value
 }
-scope$run_TF_directional_model <- function(...) fake
+scope$run_TF_directional_model <- function(analysis_object, ...) {
+  scope$stage1_expr <- analysis_object$expr
+  fake
+}
 scope$filter_TF_analysis_object_by_beta_ci <- function(..., analysis_object) analysis_object
 for (route in c('hierarchical', 'no_interaction', 'target_interaction')) {
   name <- switch(route, hierarchical = 'run_TF_stage2_hierarchical_model',
     no_interaction = 'run_TF_stage2_directional_model',
     target_interaction = 'run_TF_stage2_target_interaction_model')
-  scope[[name]] <- local({ selected <- route; function(...) {
+  scope[[name]] <- local({ selected <- route; function(analysis_object, ...) {
     scope$last_route <- selected
+    scope$stage2_expr <- analysis_object$expr
     fake
   }})
 }
@@ -99,6 +103,12 @@ for (type in c('single_cell','bulk')) for (condition in c(FALSE,TRUE)) {
       result$direction_summary$data_type == type,
       nrow(result$direction_summary) == 1L,
       identical(scope$last_cycle_policy, cycle_policy))
+    auto <- expected != 'no_interaction'
+    expected_x <- if (auto) x - rowMeans(x) else x
+    stopifnot(identical(result$center_tf, auto),
+      identical(result$direction_summary$center_tf, auto),
+      identical(result$tf_centers, if (auto) rowMeans(x) else NULL),
+      identical(scope$stage1_expr, expected_x), identical(scope$stage2_expr, expected_x))
     expected_level <- if (!condition) NULL else if (type == 'bulk') 'bulk' else {
       if (is.null(sample_column)) 'cell' else 'sample'
     }
@@ -123,6 +133,35 @@ stopifnot(identical(scope$last_route, 'target_interaction'),
 input_cell <- pipeline(input = cell_input)
 stopifnot(identical(input_cell$stage2_model, direct_cell$stage2_model),
   identical(input_cell$condition_comparison_level, 'cell'))
+# Pooled TF means across the two groups, no scaling or changes to the nuisance design.
+centered <- input_cell$analysis_object
+legacy <- pipeline(input = cell_input, center_tf = FALSE)
+forced <- pipeline(input = bulk, center_tf = TRUE)
+stopifnot(identical(legacy$analysis_object$expr, x), is.null(legacy$tf_centers),
+  identical(legacy$stage2_model, 'target_interaction'),
+  identical(forced$analysis_object$expr, x - rowMeans(x)),
+  identical(forced$stage2_model, 'no_interaction'),
+  identical(input_cell$direction_summary$target_tf_center, unname(rowMeans(x)['T'])),
+  isTRUE(all.equal(rowMeans(centered$expr), setNames(c(0,0),rownames(x)))),
+  isTRUE(all.equal(apply(centered$expr,1,sd),apply(x,1,sd))))
+for (invalid in list(NA, 'yes', 1L, logical(0), c(TRUE, FALSE))) {
+  before <- scope$graph_calls
+  expect_error(pipeline(input = cell_input, center_tf = invalid), 'center_tf')
+  stopifnot(identical(before, scope$graph_calls))
+}
+centered_data <- ns$tf_prepare_stage2_stan_data(centered, fake,
+  control_level='Normal', disease_level='AAA', target_interaction=TRUE)
+stopifnot(identical(centered_data$X, t(x - rowMeans(x))),
+  centered_data$has_condition == 1L, centered_data$use_target_interaction == 1L,
+  all(centered_data$W[,centered_data$condition_w_index] == rep(c(-.5,.5),each=20)),
+  all(centered_data$target_condition_centered == rep(c(-.5,.5),each=20)))
+for (field in c('Y','W','condition','log_offset','confidence','direction','beta_prior_mean','beta_prior_sd'))
+  stopifnot(identical(centered_data[[field]],d[[field]]))
+# Filtering removes V. The retained focal TF must keep its Stage 1 mean.
+filtered <- ns$filter_TF_analysis_object_by_beta_ci(fake, centered,
+  interval=c(0,100), correlation_filter=FALSE, plot_correlation_heatmap=FALSE)
+stopifnot(identical(filtered$tf_centers, rowMeans(x)['T']),
+  identical(filtered$expr, centered$expr['T',,drop=FALSE]))
 # Persisted results must retain which inference unit and route were selected;
 # use the same mocked graph/fits, so no MCMC or durable test output is needed.
 (function() {
@@ -142,6 +181,8 @@ stopifnot(identical(input_cell$stage2_model, direct_cell$stage2_model),
     expected_route <- if (mode=='cell') 'target_interaction' else 'hierarchical'
     expected_sample <- if (mode=='cell') NULL else 'donor'
     stopifnot(identical(saved$data_type, 'single_cell'),
+      isTRUE(saved$center_tf), identical(saved$tf_centers, rowMeans(x)),
+      identical(saved$tf_centers, returned$tf_centers),
       identical(saved$sample_column, expected_sample),
       identical(saved$stage2_model, expected_route),
       identical(saved$condition_comparison_level, mode),

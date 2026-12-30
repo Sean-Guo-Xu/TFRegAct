@@ -873,7 +873,11 @@ filter_TF_analysis_object_by_beta_ci <- function(
   )
 
   attr(filtered_object, "beta_ci_filter") <- filter_table
+  if (!is.null(analysis_object$tf_centers)) {
+    filtered_object$tf_centers <- analysis_object$tf_centers[rownames(filtered_object$expr)]
+  }
   filtered_object$data_type <- analysis_object$data_type
+  filtered_object$missing_confounders <- analysis_object$missing_confounders
   filtered_object$sample_column <- analysis_object$sample_column
   filtered_object$biological_sample <- analysis_object$biological_sample
   attr(filtered_object, "stage1_beta_summary") <- filter_table[keep, , drop = FALSE]

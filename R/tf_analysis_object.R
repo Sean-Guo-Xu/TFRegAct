@@ -270,15 +270,10 @@ build_TF_analysis_object_from_seurat <- function(
   adj_df <- seurat_tf_read_adjustment_table(adjustment_input)
   target_gene <- trimws(as.character(target[[2]]))
   target_gene_key <- tf_gene_key(target_gene)
+  # Graph metrics include both endpoints. The outcome is read from counts
+  # separately and is never an adjustment predictor.
   outcome_in_adj <- tf_gene_key(adj_df$tf) == target_gene_key
   if (any(outcome_in_adj, na.rm = TRUE)) {
-    warning(
-      sprintf(
-        "Target gene `%s` was found in adjustment table `tf` and has been removed before extracting predictor expression.",
-        target_gene
-      ),
-      call. = FALSE
-    )
     adj_df <- adj_df[!outcome_in_adj, , drop = FALSE]
   }
   if (nrow(adj_df) == 0) {
@@ -295,15 +290,12 @@ build_TF_analysis_object_from_seurat <- function(
     layer = layer,
     make_unique = TRUE
   )
-  missing_predictors <- adj_df$tf[
-    !tf_gene_key(adj_df$tf) %in% tf_gene_key(rownames(expr))]
-  if (length(missing_predictors)) {
-    tf_stop(
-      paste0("Required graph-derived adjustment predictors are absent from the expression data: %s. ",
-             "The adjustment set cannot be silently reduced."),
-      paste(unique(missing_predictors), collapse = ", ")
-    )
+  # Expression matching follows graph selection. Never drop the focal TF.
+  if (!tf_gene_key(target[[1]]) %in% tf_gene_key(rownames(expr))) {
+    tf_stop("Focal TF `%s` for target gene `%s` is missing from the expression data.",
+            target[[1]], target_gene)
   }
+  missing_confounders <- attr(expr, "missing_tfs")
   outcome_in_expr <- tf_gene_key(rownames(expr)) == target_gene_key
   if (any(outcome_in_expr)) {
     warning(
@@ -356,5 +348,6 @@ build_TF_analysis_object_from_seurat <- function(
     direction = as.character(adj_sub[[direction_col]]),
     Y_exp = y_vec
   )
+  obj$missing_confounders <- missing_confounders
   obj
 }

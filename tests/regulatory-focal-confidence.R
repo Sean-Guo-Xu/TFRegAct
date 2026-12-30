@@ -31,3 +31,51 @@ for (weight in c(2, 0, 1)) {
     isTRUE(all.equal(s2$beta_prior_mean[j], 0.2 + 0.4 * 8 / 9)),
     isTRUE(all.equal(s2$beta_prior_variance[j], 0.5 + 1.5 * 8 / 9)))
 }
+
+# Use the public workflow and real graph search, matching and CI filtering.
+# Substitute only the draws so the test can run without CmdStan.
+scope <- new.env(parent = ns)
+scope$run_TF_directional_model <- scope$run_TF_stage2_directional_model <-
+  function(analysis_object, ...) {
+    tf <- rownames(analysis_object$expr)
+    stan_data <- ns$tf_prepare_stan_data(analysis_object, 1, 0.5, 3, 1, 10)
+    draws <- matrix(seq_len(20 * length(tf)) / 100, ncol = length(tf),
+                    dimnames = list(NULL, sprintf("beta[%d]", seq_along(tf))))
+    list(fit = list(draws = function(...) draws), feature_names = tf, stan_data = stan_data)
+  }
+reg <- TF_regulatory_direction_computation
+environment(reg) <- scope
+check_reg <- function(object, prior, expected_missing) {
+  path <- tempfile(fileext = ".RData")
+  on.exit(unlink(path))
+  dagitty_network_bundle <- list(edges = prior)
+  save(dagitty_network_bundle, file = path)
+  messages <- character()
+  result <- withCallingHandlers(reg(
+    target_tf = "X", target_gene = "Y", seurat_obj = object,
+    condition_column = NULL, network_edge_file = path,
+    adjustment_search_cores = 1L, correlation_filter = FALSE
+  ), warning = function(w) {
+    messages <<- c(messages, conditionMessage(w))
+    invokeRestart("muffleWarning")
+  })
+  stopifnot(length(messages) == as.integer(length(expected_missing) > 0L),
+            setequal(result$analysis_object$missing_confounders, expected_missing),
+            setequal(result$filtered_analysis_object$missing_confounders, expected_missing))
+  if (length(expected_missing)) {
+    stopifnot(grepl("X -> Y", messages, fixed = TRUE),
+              all(vapply(expected_missing, grepl, logical(1), x = messages, fixed = TRUE)))
+  }
+  result
+}
+intact <- check_reg(obj, edges, character())
+more <- rbind(edges, data.frame(tf = c("GONE", "GONE"), target = c("X", "Y"),
+  confidence_score = 8, effect = "activation", supporting_databases = "test"))
+partial <- check_reg(obj, more, "GONE")
+stopifnot(setequal(partial$adjustment$recommended_adjustment_set$variable, c("Z", "GONE")),
+          identical(partial$stage1_fit$feature_names, intact$stage1_fit$feature_names),
+          identical(partial$stage1_fit$stan_data$confidence, intact$stage1_fit$stan_data$confidence))
+only_focal <- check_reg(obj[c("X", "Y"), ], more, c("Z", "GONE"))
+stopifnot(identical(only_focal$stage1_fit$feature_names, "X"),
+          identical(only_focal$stage2_fit$feature_names, "X"),
+          only_focal$stage1_fit$stan_data$confidence == 9)

@@ -61,11 +61,24 @@ expect_error(run(genes = "Y1", threshold = 4), "No direct target genes")
 expect_error(run(genes = "not_a_target"), "No direct target genes")
 expect_error(run(genes = 1), "target_genes")
 
-# A graph-required adjustment TF must not disappear during expression matching.
+# Graph selection is independent of expression. Missing confounders are
+# recorded without a warning, even when only the focal TF can be fitted.
 missing <- object[setdiff(rownames(object), "Z"), ]
 before <- scope$pipeline_calls
-expect_error(run(obj = missing), "full-prior adjustment input validation.*absent")
+reduced <- withCallingHandlers(run(obj = missing), warning = function(w) stop(w))
+entry <- reduced$screening_input$Y1
+stopifnot(scope$pipeline_calls == before + 1L,
+  identical(reduced$adjustment_results$Y1$recommended_adjustment_set$variable, "Z"),
+  identical(entry$missing_confounders, "Z"),
+  identical(entry$feature_names, "X"), identical(entry$predictor_edges$tf, "X"),
+  entry$stan_data$P == 1L, entry$target_tf_index == 1L,
+  entry$selected_adjustment_set_size == 1L, entry$adjustment_tf_count == 0L,
+  attr(reduced$screening_input, "input_summary")$missing_confounders == "Z")
+before <- scope$pipeline_calls
+expect_error(run(obj = object[setdiff(rownames(object), "X"), ]), "Focal TF .*X.*missing")
+expect_error(run(obj = object[setdiff(rownames(object), "Y1"), ]), "Y1.*counts matrix")
 stopifnot(scope$pipeline_calls == before)
+# A measured but constant adjustment TF retains its distinct variance check.
 constant <- object
 expression <- SeuratObject::LayerData(constant, assay = "RNA", layer = "data")
 expression["Z", ] <- 1

@@ -2,7 +2,7 @@
 
 ## Routing and inputs
 
-The regulatory workflow runs network adjustment search, the original Stage 1,
+The regulatory workflow runs network adjustment search, Stage 1 screening,
 and predictor filtering before Stage 2. The input object's `data_type` selects
 `single_cell` or `bulk`; it is not inferred from a Seurat container.
 `condition_column` denotes the two comparison groups, and `batch_column` remains
@@ -15,7 +15,9 @@ TF–gene pair + expression + network + data_type
                       |
              Minimum adjustment set
                       |
-       Original Stage 1 (no TF–condition interaction)
+       Pooled TF centering when enabled
+                      |
+       Stage 1 (no TF–condition interaction)
                       |
         Interval and optional correlation filtering
                       |
@@ -44,6 +46,41 @@ when it is supplied; the legacy `stage2_model` choice does not override this
 selection. Without condition, both types use the original `no_interaction`
 model. A malformed or one-level supplied condition is an error, not equivalent
 to omitting condition.
+
+## Predictor centering
+
+Starting in 0.0.0.9015, `center_tf = NULL` applies pooled centering by default
+for `target_interaction` and `hierarchical`. The `no_interaction` route leaves
+the input unchanged by default. Set `center_tf` to `TRUE` or `FALSE` to
+override the route default. This argument belongs to
+`TF_regulatory_direction_computation()`, including when using `input`.
+
+After subsetting, each retained observation contributes equally to each
+predictor mean. For single-cell data this weights each cell equally. For bulk
+data each sample contributes once. Both groups use the same origin.
+
+```text
+m[j] = mean_i(input[i,j])
+x[i,j] = input[i,j] - m[j]
+```
+
+Stage 1 receives the centered predictors. Stage 2 uses their selected columns.
+The hierarchical fit also subtracts each biological sample's own mean inside
+Stan. The pooled shift cancels in that subtraction for a fixed TF set, but
+Stage 1 selection may change. The returned and saved `tf_centers` vector
+contains the original means by TF name, or `NULL` when disabled.
+`filtered_analysis_object$tf_centers` contains only retained means.
+
+In the nonhierarchical interaction model, the condition coefficient now
+compares the groups at the pooled focal TF mean. With the same likelihood,
+moving the focal TF origin by `m[T]` changes that coefficient by
+`m[T] * beta_target_delta`. Independent priors on the intercept and condition
+coefficient are applied at the chosen origin, so refitting can change posterior
+slopes. The units of the slopes and the disease-minus-control sign are preserved.
+When generated, `target_tf_regulatory_total_delta` uses the fitted predictor
+origin. To express that contribution at the original input origin, add
+`m[T] * beta_target_delta` to each draw. The slope difference itself requires
+no conversion.
 
 ## Default cell-level model
 

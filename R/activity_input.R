@@ -484,6 +484,7 @@ build_TF_stage1_screening_input <- function(
                      paste(lost_adjustment, collapse = ", ")))
       }
       prepared$search_audit <- adjustment$search_audit
+      prepared$missing_confounders <- analysis_object$missing_confounders
       metrics <- adjustment$filtered_recommended_adjustment_metrics
       metric_index <- match(toupper(prepared$feature_names), toupper(metrics$tf))
       if (anyNA(metric_index)) stop("Failed to map fitted predictors to adjustment-edge metrics.")
@@ -500,7 +501,7 @@ build_TF_stage1_screening_input <- function(
         is_target_tf = seq_along(prepared$feature_names) == prepared$target_tf_index,
         stringsAsFactors = FALSE
       )
-      prepared$adjustment_tf_count <- nrow(metrics)
+      prepared$adjustment_tf_count <- prepared$stan_data$P - 1L
       prepared$adjustment_sets_evaluated <- adjustment$adjustment_sets_evaluated
       prepared$selected_adjustment_set_size <- adjustment$selected_adjustment_set_size
       prepared
@@ -513,6 +514,7 @@ build_TF_stage1_screening_input <- function(
         control_level = control_level, disease_level = disease_level,
         predictor_center = numeric(0), predictor_scale = numeric(0),
         target_tf_expression = numeric(0), removed_zero_variance_tfs = character(0),
+        missing_confounders = character(0),
         stan_data = NULL, target_edge = target_edge, predictor_edges = data.frame(),
         adjustment_tf_count = NA_integer_, adjustment_sets_evaluated = NA_integer_,
         selected_adjustment_set_size = NA_integer_, error = conditionMessage(e)
@@ -570,6 +572,7 @@ build_TF_stage1_screening_input <- function(
       target_direction = entry$target_edge$direction[[1]],
       adjustment_sets_evaluated = entry$adjustment_sets_evaluated,
       selected_adjustment_set_size = entry$selected_adjustment_set_size,
+      missing_confounders = paste(entry$missing_confounders, collapse = ","),
       error = if (is.null(entry$error)) NA_character_ else entry$error,
       stringsAsFactors = FALSE
     )

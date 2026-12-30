@@ -39,6 +39,9 @@
 #' object must contain the requested assay/layer and metadata columns for
 #' `cell_column` and, when used, `condition_column` and `batch_column`. Set
 #' `condition_column = NULL` for condition-free activity inference.
+#' After graph search, confounders absent from the predictor layer are
+#' omitted without a warning and recorded in each screening input's
+#' `missing_confounders`. The focal TF is required.
 #' `output = FALSE` returns all results in memory and removes intermediate files.
 #' `output = TRUE` writes `<TF>_output` below the current working directory.
 #' A character `output` is used as the output directory directly.

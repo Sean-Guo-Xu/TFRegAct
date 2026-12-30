@@ -63,7 +63,15 @@
 #' projected-edge details remain in the result. Explicit
 #' `adjustment_cycle_policy = "error"` rejects cyclic axes. Acyclic ancestor
 #' graphs retain all induced edges, and projected-graph adjustment guarantees
-#' apply only to the working DAG.
+#' apply only to the working DAG. After graph search the model uses the
+#' intersection with the predictor layer. A warning names absent confounders,
+#' which are also recorded in `analysis_object$missing_confounders`.
+#'
+#' @param center_tf When NULL, center each predictor TF for models that estimate
+#'   a TF-by-condition interaction. TRUE enables and FALSE disables this step
+#'   for any route. The mean pools all retained observations across conditions
+#'   before Stage 1. Both stages receive the same origin and original units.
+#'   The hierarchical model still uses within-sample slopes in Stage 2.
 TF_regulatory_direction_computation <- function(
   target_tf = NULL,
   target_gene = NULL,
@@ -125,7 +133,8 @@ TF_regulatory_direction_computation <- function(
   sample_intercept_sd_scale = 1,
   sample_slope_sd_scale = 1,
   adjustment_search_context = NULL,
-  adjustment_cycle_policy = c("project", "error")
+  adjustment_cycle_policy = c("project", "error"),
+  center_tf = NULL
 ) {
   data_type_supplied <- !missing(data_type)
   sample_column_supplied <- !missing(sample_column)
@@ -182,6 +191,11 @@ TF_regulatory_direction_computation <- function(
   stage2_requested_model <- stage2_model
   stage2_model <- tf_regulatory_stage2_route(data_type, condition_column, stage2_model,
                                             sample_column = sample_column)
+  if (is.null(center_tf)) {
+    center_tf <- stage2_model %in% c("target_interaction", "hierarchical")
+  } else if (!is.logical(center_tf) || length(center_tf) != 1L || is.na(center_tf)) {
+    .tf_regulatory_direction_stop("`center_tf` must be NULL, TRUE or FALSE.")
+  }
   condition_comparison_level <- if (is.null(condition_column)) NULL else if (
     identical(data_type, "single_cell")) {
     if (identical(stage2_model, "hierarchical")) "sample" else "cell"
@@ -227,6 +241,24 @@ TF_regulatory_direction_computation <- function(
     layer = layer, libsize = libsize, confidence_col = "overall_avg_confidence",
     direction_col = "effect_on_gene_A"
   )
+  if (length(analysis_object$missing_confounders)) {
+    warning(sprintf(
+      "%s -> %s: confounders missing from expression layer '%s' were omitted from the model: %s.",
+      target_tf, target_gene, layer, paste(analysis_object$missing_confounders, collapse = ", ")
+    ), call. = FALSE)
+  }
+  # Center once on the final observation set. Keep a common origin across
+  # conditions and carry the retained rows into Stage 2 without rescaling.
+  tf_centers <- NULL
+  if (center_tf) {
+    tf_centers <- rowMeans(analysis_object$expr)
+    if (any(!is.finite(tf_centers))) {
+      .tf_regulatory_direction_stop("Cannot center non-finite TF expression for: %s",
+        paste(names(tf_centers)[!is.finite(tf_centers)], collapse = ", "))
+    }
+    analysis_object$expr <- analysis_object$expr - tf_centers
+    analysis_object$tf_centers <- tf_centers
+  }
   analysis_object$data_type <- data_type
   analysis_object$sample_column <- sample_column
   analysis_object$biological_sample <- if (is.null(sample_column)) NULL else
@@ -320,6 +352,8 @@ TF_regulatory_direction_computation <- function(
     stage1_inference = stage1_inference, stage2_model = stage2_model,
     data_type = data_type,
     condition_comparison_level = if (is.null(condition_comparison_level)) NA_character_ else condition_comparison_level,
+    center_tf = center_tf,
+    target_tf_center = if (center_tf) unname(tf_centers[colnames(beta_draws)[target_index]]) else 0,
     posterior_mean = mean(target_beta), posterior_median = stats::median(target_beta),
     q05 = unname(stats::quantile(target_beta, 0.05)),
     q95 = unname(stats::quantile(target_beta, 0.95)),
@@ -339,6 +373,7 @@ TF_regulatory_direction_computation <- function(
     utils::write.csv(direction_summary, file.path(work_dir, paste0(target_tf, "_", target_gene, "_direction_summary.csv")), row.names = FALSE)
     utils::write.csv(timing, file.path(work_dir, paste0(target_tf, "_", target_gene, "_timing.csv")), row.names = FALSE)
     saveRDS(list(data_type = data_type, sample_column = sample_column,
+      center_tf = center_tf, tf_centers = tf_centers,
       stage2_model = stage2_model, stage2_requested_model = stage2_requested_model,
       condition_comparison_level = condition_comparison_level,
       adjustment = adjustment, analysis_object = analysis_object,
@@ -350,6 +385,7 @@ TF_regulatory_direction_computation <- function(
 
   invisible(structure(list(
     target_tf = target_tf, target_gene = target_gene,
+    center_tf = center_tf, tf_centers = tf_centers,
     data_type = data_type, sample_column = sample_column,
     condition_comparison_level = condition_comparison_level,
     stage2_model = stage2_model, stage2_requested_model = stage2_requested_model,

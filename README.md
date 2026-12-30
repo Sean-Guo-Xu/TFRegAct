@@ -50,8 +50,15 @@ Regulatory Stage 2 is selected automatically:
 | Bulk | Present | Either | Original model selected by `stage2_model` |
 | Either | Absent (`condition_column = NULL`) | Either | Original model without a condition interaction (`no_interaction`) |
 
-Stage 1 remains unchanged. `stage2_model` controls the bulk branch only when
-condition is present; it does not override the conditioned single-cell route.
+`stage2_model` controls the bulk branch when condition is present.
+Conditioned single-cell routing follows `sample_column`.
+For models that estimate a condition slope difference, the default
+`center_tf = NULL` subtracts each TF's mean across all retained observations
+before Stage 1. Stage 2 reuses the same centered values for the selected TFs.
+The original expression units, outcome counts, library offsets, condition main
+effect and focal interaction are preserved. Selecting `center_tf = FALSE`
+reproduces the previous preprocessing. Centering can change the set of selected
+TFs and the posterior estimates under the model's intercept priors.
 See [the regulatory models](docs/regulatory_hierarchical.md) for both single-cell
 models, input checks and interpretation. Recreate previously serialized input
 objects with the new constructor so that their type and biological-sample
@@ -78,6 +85,7 @@ edge_fit <- TF_regulatory_direction_computation(
 )
 
 edge_fit$direction_summary
+edge_fit$tf_centers # named means for all Stage 1 TFs
 ```
 
 The default conditioned single-cell model uses cell-level expression predictors
@@ -231,9 +239,21 @@ Graph helpers use the corresponding `cycle_policy` argument with the same defaul
 Legacy restart/search-limit arguments do not affect the exact solver;
 activity queries still parallelize across target genes using `cores`.
 Search caches include the complete graph content, thresholds, focal edges and
-search version. Old caches without this signature are not reused. A required
-adjustment predictor that is missing or has no estimable variation makes that
-axis unavailable rather than silently producing an unadjusted model.
+search version. Old caches without this signature are not reused.
+
+After graph search, both workflows intersect the selected confounders with
+the predictor layer. They keep the original graph result and proceed with
+the measured subset, even if only the focal TF remains. The reduced set
+may leave back-door paths open. The focal TF and outcome are still required.
+Existing checks for measured predictors with zero variance are unchanged.
+
+- `TF_regulatory_direction_computation()` warns once per affected pair and
+  lists omitted genes in `result$analysis_object$missing_confounders`.
+- `TF_activity_computation()` omits absent confounders without warning.
+  Inspect `result$screening_input[[gene]]$missing_confounders` or the
+  `missing_confounders` column in the Stage 1 input summary. The
+  `selected_adjustment_set_size` column describes the graph selection and
+  `confounders` counts the variables entering Stage 1.
 
 To reuse one complete search graph across several activity calculations:
 
@@ -517,6 +537,7 @@ when diagnostics indicate a problem.
 | `correlation_filter` | `TRUE` | Remove redundant, direction-consistent highly correlated TF predictors. |
 | `correlation_threshold` | `0.7` | Absolute correlation threshold used by the redundancy filter. |
 | `stage2_model` | `"no_interaction"` | Bulk with condition: `"no_interaction"` or `"target_interaction"`. Conditioned single-cell routing follows `sample_column`: `NULL` selects the cell-level interaction, otherwise the sample hierarchy. Absent condition forces the original no-interaction model. |
+| `center_tf` | `NULL` | Automatically center TFs for `target_interaction` and `hierarchical` models. Use `TRUE` to center on any route or `FALSE` to skip pooled centering. The hierarchical model always computes within-sample slopes. |
 | `sample_intercept_sd_scale` | `1` | Half-Normal scale for sample-intercept heterogeneity in hierarchical Stage 2. |
 | `sample_slope_sd_scale` | `1` | Half-Normal scale for sample focal-TF slope heterogeneity in hierarchical Stage 2. |
 | `direction_effect` | `NULL` | Deprecated compatibility argument; non-`NULL` values are ignored with a warning. |

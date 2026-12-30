@@ -1,3 +1,24 @@
+# TFRegAct 0.0.0.9016
+
+- Both workflows now select the adjustment set on the full prior and then
+  omit confounders absent from the expression layer. Regulatory inference
+  warns once per affected pair and names the missing genes. Activity inference
+  records the omissions silently. The focal TF remains required.
+- The graph result keeps its original adjustment set. The fitted subset may
+  leave back-door paths open. Inspect `missing_confounders` in the regulatory
+  analysis object or the per-target activity screening input.
+
+# TFRegAct 0.0.0.9015
+
+- `TF_regulatory_direction_computation()` now centers each predictor TF across
+  all retained observations by default when estimating a condition slope
+  difference. Both stages use the same pooled means. The condition main effect,
+  focal interaction and hierarchical within-sample centering are preserved.
+- Inspect `tf_centers` in the result. Set `center_tf = FALSE` to reproduce the
+  previous input scale. The change can affect TF selection and posterior slopes
+  because the fitted intercepts have priors. No-interaction models and activity
+  inference keep their previous defaults.
+
 # TFRegAct 0.0.0.9014
 
 - `TF_activity_computation()` and `TF_activity_batch()` now require a minimum
