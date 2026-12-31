@@ -2,7 +2,8 @@
 # Target-panel selection never enters this object. Low-confidence focal edges
 # are added to their own axis only, after the background graph is filtered.
 
-tf_adjustment_search_context_version <- function() "full_prior_axes_v2"
+# The context version enters all per-axis checkpoint fingerprints.
+tf_adjustment_search_context_version <- function() "full_prior_axes_v3_scc"
 
 tf_adjustment_search_fingerprint <- function(value) {
   path <- tempfile("tfregact-graph-signature-", fileext = ".rds")
@@ -41,8 +42,10 @@ tf_adjustment_search_normalize_edges <- function(edges) {
 #' The confounder threshold filters background edges once. A queried focal edge
 #' is supplied separately by query_TF_target_adjustment_sets and is retained
 #' only for that regulatory axis. No expression or scoring-panel filter is used.
-#' Cyclic ancestor graphs are projected to a working DAG by default, with every
-#' removed edge recorded. Set `cycle_policy = "error"` to reject cyclic axes.
+#' The default projection preserves all edges between strongly connected
+#' components. Within each component it retains only forward edges in the
+#' distance order and records all removed edges. Set `cycle_policy = "error"`
+#' to reject cyclic axes.
 #' Acyclic ancestor graphs retain all induced edges. Adjustment certificates for
 #' a projected graph apply only to that working DAG.
 prepare_TF_adjustment_search_context <- function(

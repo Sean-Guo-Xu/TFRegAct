@@ -23,10 +23,14 @@ not restricted to an activity-scoring panel or to an expression-feature list.
 \details{
 Each subsequent TF-to-target query adds only its own accepted focal edge to the
 filtered background. Other focal edges below the background threshold are not
-added to that query. Acyclic ancestor graphs retain every induced edge. Cyclic
-graphs are projected by default; adjustment certificates then apply only to the
-working DAG, not to the original cyclic network. The removed edges and projection
-scope are retained in each query result for audit.
+added to that query. Acyclic ancestor graphs retain every induced edge.
+
+For cyclic ancestor graphs, \code{"project"} keeps all edges between strongly
+connected components. Within each component, it keeps only edges pointing
+forward in the node order for that TF-to-target pair. This heuristic may
+remove more edges than needed to break all cycles. Each query result records the
+removed edges and projection scope. Adjustment certificates apply only to
+the resulting working DAG.
 }
 \value{A reusable search context with the complete prior, filtered background,
 provenance, confidence threshold, cycle policy and a content signature.}

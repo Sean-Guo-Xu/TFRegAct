@@ -1,3 +1,11 @@
+# TFRegAct 0.0.0.9017
+
+- The default `"project"` policy now preserves every edge between strongly
+  connected components. Within each component, TFRegAct applies the same
+  node ordering as before and keeps only forward edges. This can change
+  adjustment sets for cyclic graphs. Acyclic graphs and the `"error"` policy
+  are unchanged.
+
 # TFRegAct 0.0.0.9016
 
 - Both workflows now select the adjustment set on the full prior and then

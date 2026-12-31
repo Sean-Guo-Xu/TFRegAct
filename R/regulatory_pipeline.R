@@ -59,8 +59,9 @@
 #' follows TF_activity_computation(): FALSE returns results only in memory, TRUE
 #' creates `<TF>_<GENE>_regulatory_output`, and a character value is a custom path.
 #' `network_edge_file` supplies the complete prior, independently of any scoring
-#' panel. Cyclic ancestor graphs are projected to a working DAG by default;
-#' projected-edge details remain in the result. Explicit
+#' panel. The default projection preserves all edges between strongly connected
+#' components and applies the distance order only within each component.
+#' Removed edges are recorded in the result. Explicit
 #' `adjustment_cycle_policy = "error"` rejects cyclic axes. Acyclic ancestor
 #' graphs retain all induced edges, and projected-graph adjustment guarantees
 #' apply only to the working DAG. After graph search the model uses the

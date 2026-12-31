@@ -300,10 +300,16 @@ find_adjustment_dagitty_build_local_dag <- function(edges, tf_query, gene_query,
   if (!ancestral_is_dag && cycle_policy == "error") {
     stop("The complete prior's ancestor graph contains directed cycles and cycle_policy='error' rejects this axis. Use cycle_policy='project' to search a working DAG with all removed edges recorded.", call. = FALSE)
   }
-  # An already acyclic ancestor graph is exact: rank-based deletion can remove
-  # genuine back-door paths even in a DAG (e.g. X <- A <- Z -> Y).
-  dag_edges <- if (ancestral_is_dag) sub_edges else
-    sub_edges[sub_edges$from_rank < sub_edges$to_rank, , drop = FALSE]
+  # A directed cycle lies entirely within one strongly connected component.
+  # Between components the graph is already a DAG. Apply the distance order
+  # only inside each component, preserving all other edges and their metadata.
+  dag_edges <- sub_edges
+  if (!ancestral_is_dag) {
+    membership <- igraph::components(sub_g, mode = "strong")$membership
+    names(membership) <- igraph::V(sub_g)$name
+    internal <- membership[sub_edges$tf] == membership[sub_edges$target]
+    dag_edges <- sub_edges[!internal | sub_edges$from_rank < sub_edges$to_rank, , drop = FALSE]
+  }
   dag_edges <- dag_edges[!duplicated(dag_edges[, c("tf", "target")]), , drop = FALSE]
   edge_key <- function(x) paste(x$tf, x$target, sep = "\r")
   removed_cycle_edges <- sub_edges[!edge_key(sub_edges) %in% edge_key(dag_edges),
@@ -320,6 +326,7 @@ find_adjustment_dagitty_build_local_dag <- function(edges, tf_query, gene_query,
       search_dag_edges = nrow(dag_edges),
       removed_edges = igraph::ecount(sub_g) - nrow(dag_edges),
       projection_applied = !ancestral_is_dag,
+      projection_method = if (ancestral_is_dag) "none" else "scc_distance_order",
       optimality_scope = if (ancestral_is_dag) "complete_prior_ancestor_dag" else "explicit_projected_dag")
   )
 }

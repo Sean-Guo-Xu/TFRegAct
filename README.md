@@ -231,9 +231,19 @@ path towards the target TF. The scoring panel restricts the queried axes, not
 the source TFs or intermediate nodes available to adjustment search. The complete
 supplied prior is filtered once by `confounder_confidence_threshold`. Each query
 adds only its own accepted focal edge, selected by the independent target threshold.
-Acyclic ancestor graphs retain all induced edges. Cyclic ancestor graphs use
-`adjustment_cycle_policy = "project"` by default: the DAG projection records all
-removed edges, and its separation certificate applies only to that working DAG.
+
+Acyclic ancestor graphs retain all induced edges. For cyclic graphs, the default
+`adjustment_cycle_policy = "project"` identifies strongly connected components,
+groups of nodes that can reach one another along directed paths. TFRegAct
+keeps every edge between components. Within each component, it keeps only
+edges that point forward in the node order for that TF–target pair.
+For example, suppose the only cycle is `A → T → A`, with `T` the focal TF.
+As a shared ancestor of `T` and its target, `A` precedes `T`. The projection
+removes `T → A` and preserves an incoming `B → A` from outside the cycle.
+The result records every removed edge. This heuristic may remove more edges
+than needed to break all cycles. The minimum adjustment set is verified
+only on the resulting working DAG.
+
 Explicit `adjustment_cycle_policy = "error"` reports cyclic axes as unsupported.
 Graph helpers use the corresponding `cycle_policy` argument with the same default.
 Legacy restart/search-limit arguments do not affect the exact solver;

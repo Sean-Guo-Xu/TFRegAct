@@ -215,8 +215,9 @@ tf_stage1_input_query_one_adjustment <- function(target_gene, target_tf, config,
 
 #' Find an exact minimum-cardinality back-door adjustment set per target gene.
 #'
-#' Cyclic ancestor graphs are projected to a working DAG by default, with removed
-#' edges retained in the result. Explicit `cycle_policy = "error"` rejects them.
+#' The default projection preserves all edges between strongly connected
+#' components and applies the distance order only within each component.
+#' Removed edges are recorded. Explicit `cycle_policy = "error"` rejects cyclic axes.
 #' Acyclic ancestor graphs retain all induced edges; the adjustment guarantee
 #' for a projected graph applies only to that working DAG.
 query_TF_target_adjustment_sets <- function(

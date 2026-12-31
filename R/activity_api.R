@@ -74,8 +74,9 @@
 #' @param adjustment_search_context Optional context prepared once from the
 #'   complete prior with `prepare_TF_adjustment_search_context()`.
 #' @param adjustment_cycle_policy How to handle cycles in an axis's ancestor
-#'   graph. The default `"project"` applies the legacy DAG projection and records
-#'   its removed edges. Explicit `"error"` reports a cyclic axis as unsupported.
+#'   graph. The default `"project"` preserves all edges between strongly connected
+#'   components and applies the distance order only within each component.
+#'   Removed edges are recorded. Explicit `"error"` reports a cyclic axis as unsupported.
 #' @param prescreen_inference Stage 1 inference. `"variational"` (default)
 #'   uses mean-field ADVI. `"mcmc"` uses the same chain count and concurrency
 #'   as Stage 2, with separate per-chain iteration budgets.
